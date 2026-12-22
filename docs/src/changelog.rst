@@ -14,6 +14,19 @@ Unreleased changes
   <upet.nvalchemi.UPETWrapper.from_checkpoint>`, to choose the target
   number of neighbors of the adaptive cutoff of models trained with a
   variable number of neighbors (#180).
+- Rotational averaging now wraps the model itself with metatomic's
+  :py:class:`~metatomic.torch.o3.SymmetrizedModel`, instead of the deprecated
+  ``SymmetrizedCalculator``. It is controlled by a new ``rotational_average``
+  option of :py:class:`~upet.ase.UPETCalculator`, :py:func:`~upet.get_upet`
+  and :py:func:`~upet.save_upet`, so that averaged models can also be saved
+  for other engines. The energy uncertainty and ensemble are now averaged as
+  well, and ``forces_rot_std`` / ``stress_rot_std`` are only reported for
+  non-conservative forces / stress. ``rotational_average_order`` and
+  ``rotational_average_batch_size`` are deprecated.
+- Updated to ``metatrain`` v2026.5. ``pet-mols-s`` now only accepts the 12
+  elements it was trained on. The uncertainties of the published checkpoints are
+  unchanged: the non-conservative forces ones, which ``metatrain`` can not convert
+  to its new convention, are corrected when loading the checkpoint.
 
 
 0.3.1

@@ -36,7 +36,7 @@ Package layout (`src/upet/`):
 - `utils.py` — core shared helpers (HF URL construction).
 - `calculator.py` / `explore/` — deprecated shims kept for backwards compatibility; both just re-export from `ase/` (below) and emit a `DeprecationWarning` on import. New code should not add to these.
 - `ase/` — primary building block #1: the ASE ecosystem connector.
-  - `calculator.py` — the primary user API. `UPETCalculator` is an ASE `Calculator` wrapping `metatomic_ase.MetatomicCalculator`/`SymmetrizedCalculator`; it accepts either `model`+`version`+`device` or a local `checkpoint_path`, and exposes extras like `non_conservative`, `rotational_average_order`, `get_energy_uncertainty`, `get_energy_ensemble`.
+  - `calculator.py` — the primary user API. `UPETCalculator` is an ASE `Calculator` wrapping `metatomic_ase.MetatomicCalculator`; it accepts either `model`+`version`+`device` or a local `checkpoint_path`, and exposes extras like `non_conservative`, `rotational_average`, `get_energy_uncertainty`, `get_energy_ensemble`.
   - `dos/` — byproduct: PET-MAD-DOS. `calculator.py` has `PETMADDOSCalculator` (`calculate_dos` / `calculate_bandgap` / `calculate_efermi`); `_models.py` has the DOS-specific model loaders plus `CNNModel` (the bandgap/Fermi-level CNN); `utils.py` has DOS math helpers (electron counting, Fermi–Dirac, eigenvalue broadening).
   - `explore/` — byproduct: dataset-level tools. `PETMADFeaturizer` (last-layer features + sketch-map, intended for use with `chemiscope`) and `MADExplorer`.
 - `nvalchemi/` — primary building block #2: the nvalchemi-toolkit ecosystem connector (optional `nvalchemi` extra). `wrapper.py` has `UPETWrapper`, a pure-torch `BaseModelMixin` wrapping `metatrain.pet.modules.backend.PETBackend`; `utils.py` has its checkpoint-decoding helpers.
@@ -52,7 +52,7 @@ Tests (`tests/`):
 - Test file basenames are unique across the whole tree (hence `test_dos_metadata.py`, not a second `test_metadata.py`): there are no `__init__.py` files, so pytest imports test modules into a flat namespace and duplicate basenames collide when running `pytest tests/` from the repository root.
 - Each suite has its own `changedir` in `tox.ini`; tests pull real checkpoints from HuggingFace, so they are network-bound by design.
 
-External dependencies to keep in mind: `metatrain` (pinned to `>=2026.4,<2026.5`), `metatomic-ase`, `nvalchemi-toolkit-ops` (pinned to `>=0.4.0,<0.5.0`), and `huggingface_hub`. Version bumps to these usually require matching updates to the warning allowlist in `pyproject.toml` and sometimes to `_version.py`.
+External dependencies to keep in mind: `metatrain` (pinned to `>=2026.5,<2026.6`), `metatomic-ase`, `nvalchemi-toolkit-ops` (pinned to `>=0.4.0,<0.5.0`), and `huggingface_hub`. Version bumps to these usually require matching updates to the warning allowlist in `pyproject.toml` and sometimes to `_version.py`.
 
 ## Documentation
 

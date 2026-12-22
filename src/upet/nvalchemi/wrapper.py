@@ -76,11 +76,16 @@ from nvalchemi.models.base import (
 )
 from torch import nn
 
-from .._models import _resolve_and_download_checkpoint, check_num_neighbors
+from .._models import (
+    _find_pet,
+    _resolve_and_download_checkpoint,
+    check_num_neighbors,
+    load_checkpoint,
+)
 from .utils import (
     ENERGY_OUTPUT_SHAPES,
-    decode_tensor_map_values,
     ensure_hostlist_stub,
+    extract_energy_baseline,
     filter_state_dict,
     ignore_nonleaf_grad_warning,
     normalize_hypers,
@@ -128,6 +133,7 @@ class UPETWrapper(nn.Module, BaseModelMixin):
         composition_energy: torch.Tensor,
         scale_energy: torch.Tensor,
     ) -> None:
+        from metatrain.pet.modules.adaptive_cutoff import check_num_neighbors_adaptive
         from metatrain.pet.modules.backend import PETBackend
 
         super().__init__()
@@ -137,7 +143,14 @@ class UPETWrapper(nn.Module, BaseModelMixin):
 
         self.backend = PETBackend(self.hypers, self.atomic_types)
         # The backend does not read the adaptive-cutoff targets from the
-        # hypers: like ``PET``, set them right after creating it.
+        # hypers: like ``PET.set_num_neighbors_adaptive``, check them and set
+        # them right after creating it (the backend setter itself is private
+        # and does not validate its arguments).
+        check_num_neighbors_adaptive(
+            self.hypers["num_neighbors_adaptive"],
+            self.hypers["variable_num_neighbors_adaptive"],
+            adaptive_cutoff=self.hypers["num_neighbors_adaptive"] is not None,
+        )
         self.backend._set_num_neighbors_adaptive(
             self.hypers["num_neighbors_adaptive"],
             self.hypers["variable_num_neighbors_adaptive"],
@@ -645,7 +658,7 @@ class UPETWrapper(nn.Module, BaseModelMixin):
         # Make sure metatomic's custom torch ops are registered before
         # torch.load, otherwise the ScriptObject metadata unpickling fails.
         import metatomic.torch  # noqa: F401
-        from metatrain.pet import PET
+        from metatrain.utils.wrapper import MetatrainModel
 
         if device is None:
             device = torch.device("cpu")
@@ -664,42 +677,26 @@ class UPETWrapper(nn.Module, BaseModelMixin):
                 "with `version`)."
             )
 
-        raw = torch.load(str(checkpoint_path), weights_only=False, map_location="cpu")
+        # Let metatrain read the checkpoint: it upgrades any layout it knows
+        # (architecture checkpoints written before the `MetatrainModel`
+        # wrapper, LLPR-wrapped ones, ...) and loads the best weights. The
+        # composition model and scaler live in the wrapper, not in `PET`.
+        loaded = load_checkpoint(checkpoint_path)
+        if not isinstance(loaded, MetatrainModel):
+            raise ValueError(
+                f"'{checkpoint_path}' is not a metatrain checkpoint (exported "
+                "models cannot be loaded into UPETWrapper)"
+            )
+        pet = _find_pet(loaded)
 
-        if isinstance(raw, dict) and "wrapped_model_checkpoint" in raw:
-            raw = raw["wrapped_model_checkpoint"]
-
-        # Bring an old checkpoint up to the current model version (adds the
-        # `backend.` prefix and any missing hypers). Mutates `raw` in place.
-        raw = PET.upgrade_checkpoint(raw)
-
-        model_data = raw["model_data"]
-        hypers = dict(model_data["model_hypers"])
+        hypers = dict(pet.hypers)
         if num_neighbors is not None:
             check_num_neighbors(hypers, num_neighbors)
             hypers["num_neighbors_adaptive"] = num_neighbors
-        atomic_types = list(model_data["dataset_info"].atomic_types)
-        # Prefer the best weights (``best_model_state_dict``); fall back to
-        # the last epoch (``model_state_dict``). Exported / best-only
-        # checkpoints carry only the former.
-        raw_sd = raw.get("best_model_state_dict") or raw.get("model_state_dict")
-        if raw_sd is None:
-            raise KeyError(
-                "Checkpoint has neither 'best_model_state_dict' nor "
-                "'model_state_dict' keys. Checkpoint may be corrupted or not "
-                "a PET checkpoint."
-            )
+        atomic_types = list(pet.dataset_info.atomic_types)
+        composition_energy, scale_energy = extract_energy_baseline(loaded)
 
-        composition_values = decode_tensor_map_values(
-            raw_sd["additive_models.0.energy_composition_buffer"]
-        )  # [num_species, 1]
-        composition_energy = composition_values.squeeze(-1).clone()
-        scale_values = decode_tensor_map_values(
-            raw_sd["scaler.energy_scaler_buffer"]
-        )  # [1, 1]
-        scale_energy = scale_values.reshape(()).clone()
-
-        backend_sd = filter_state_dict(raw_sd)
+        backend_sd = filter_state_dict(pet.state_dict())
         wrapper = cls(
             atomic_types=atomic_types,
             hypers=hypers,

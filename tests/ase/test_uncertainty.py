@@ -3,10 +3,18 @@ import re
 import numpy as np
 import pytest
 from ase.build import bulk
+from metatomic.torch import ModelOutput
 
 from upet._models import get_versions_for_model
 from upet._version import UPET_AVAILABLE_MODELS
 from upet.ase import UPETCalculator
+
+
+def _supported_structure(model):
+    """A diamond crystal of an element ``model`` was trained on."""
+    if model == "pet-mols":  # organic elements only
+        return bulk("C", cubic=True, a=3.57, crystalstructure="diamond")
+    return bulk("Si", cubic=True, a=5.43, crystalstructure="diamond")
 
 
 @pytest.mark.parametrize("model_name", UPET_AVAILABLE_MODELS)
@@ -16,7 +24,7 @@ def test_uncertainty_quantification(model_name):
     model, size = model_name.rsplit("-", 1)
     all_model_versions = get_versions_for_model(model, size)
 
-    atoms = bulk("Si", cubic=True, a=5.43, crystalstructure="diamond")
+    atoms = _supported_structure(model)
 
     for version in all_model_versions:
         calc = UPETCalculator(
@@ -55,7 +63,7 @@ def test_gradient_ensemble_uncertainty_quantification(model_name):
     model, size = model_name.rsplit("-", 1)
     all_model_versions = get_versions_for_model(model, size)
 
-    atoms = bulk("Si", cubic=True, a=5.43, crystalstructure="diamond")
+    atoms = _supported_structure(model)
 
     for version in all_model_versions:
         calc = UPETCalculator(
@@ -177,22 +185,75 @@ def test_direct_forces_stress_uncertainty_quantification_raises_errors():
         calc.get_stress_ensemble(atoms)
 
 
-def test_uncertainty_with_rotational_averaging():
-    # uncertainty outputs are requested from the base model, so they are available
-    # but not themselves rotationally averaged
+@pytest.mark.parametrize(
+    "model_name, ensemble_std, llpr",
+    [
+        ("pet-mad-xs", 0.13865262, 0.16813846),
+        ("pet-mad-s", 0.07942930, 0.10285059),
+    ],
+)
+def test_legacy_non_conservative_forces_uncertainty(model_name, ensemble_std, llpr):
+    """The per-atom uncertainties of the published checkpoints must stay the ones they
+    were calibrated for (reference values from metatrain 2026.4.1), instead of being
+    scaled twice."""
+    atoms = bulk("SiC", "zincblende", a=4.36, cubic=True)
+    atoms.rattle(0.05)
+    calc = UPETCalculator(model=model_name, version="1.6.0")
+
+    uncertainty = calc.get_forces_uncertainty(atoms, non_conservative=True)
+    np.testing.assert_allclose(uncertainty.mean(), ensemble_std, rtol=1e-3)
+
+    outputs = {
+        "mtt::aux::non_conservative_force_uncertainty": ModelOutput(sample_kind="atom")
+    }
+    results = calc.calculator.run_model(atoms, outputs)
+    for result in results.values():
+        np.testing.assert_allclose(result.block().values.mean(), llpr, rtol=1e-3)
+
+
+def test_pet_mols_rejects_unsupported_elements():
+    """The elements PET-MOLS was not trained on must not be silently accepted."""
+    calc = UPETCalculator(model="pet-mols-s", version="1.1.0")
     atoms = bulk("Si", cubic=True, a=5.43, crystalstructure="diamond")
+    with pytest.raises(Exception, match="does not support the atomic type '14'"):
+        calc.get_energy_uncertainty(atoms)
+
+
+def test_uncertainty_with_rotational_averaging():
+    atoms = bulk("Si", cubic=True, a=5.43, crystalstructure="diamond")
+    atoms.rattle(0.05)
     calc = UPETCalculator(
-        model="pet-mad-s", version="1.6.0", rotational_average_order=3
+        model="pet-mad-s",
+        version="1.6.0",
+        rotational_average={"max_angular_momentum_grid": 3, "batch_size": 8},
     )
     plain_calc = UPETCalculator(model="pet-mad-s", version="1.6.0")
 
-    assert np.allclose(
-        calc.get_energy_uncertainty(atoms),
-        plain_calc.get_energy_uncertainty(atoms),
+    # the energy uncertainty and ensemble are averaged over rotations, like the
+    # energy itself: close to, but not exactly, the ones of the plain model
+    averaged = calc.get_energy_uncertainty(atoms)
+    plain = plain_calc.get_energy_uncertainty(atoms)
+    assert not np.allclose(averaged, plain, rtol=0.0, atol=1e-8)
+    np.testing.assert_allclose(averaged, plain, rtol=0.1)
+    assert calc.get_energy_ensemble(atoms).shape == (
+        plain_calc.get_energy_ensemble(atoms).shape
+    )
+
+    # the forces and stress ensembles are not averaged: this would differentiate every
+    # ensemble member for every rotation, and remove most of the spread of the
+    # non-conservative ones
+    np.testing.assert_allclose(
+        calc.get_forces_uncertainty(atoms, non_conservative=True),
+        plain_calc.get_forces_uncertainty(atoms, non_conservative=True),
         atol=1e-6,
     )
-    assert np.allclose(
+    np.testing.assert_allclose(
         calc.get_forces_uncertainty(atoms),
         plain_calc.get_forces_uncertainty(atoms),
+        atol=1e-6,
+    )
+    np.testing.assert_allclose(
+        calc.get_stress_uncertainty(atoms),
+        plain_calc.get_stress_uncertainty(atoms),
         atol=1e-6,
     )

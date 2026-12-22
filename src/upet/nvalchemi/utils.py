@@ -65,7 +65,9 @@ def normalize_hypers(hypers: dict[str, Any]) -> dict[str, Any]:
     :return: Normalised copy, with ``num_neighbors_adaptive`` /
         ``variable_num_neighbors_adaptive`` /
         ``adaptive_cutoff_method`` / ``cutoff_width_adaptive`` /
-        ``system_conditioning`` / ``long_range`` defaulted when absent.
+        ``system_conditioning`` / ``long_range`` / ``head_type`` /
+        ``num_head_layers`` / ``readout_type`` / ``smooth_attention_cutoff``
+        defaulted when absent.
     :raises ValueError: When a required key is missing.
     """
     missing = [key for key in REQUIRED_HYPERS if key not in hypers]
@@ -77,6 +79,13 @@ def normalize_hypers(hypers: dict[str, Any]) -> dict[str, Any]:
     normalized.setdefault("adaptive_cutoff_method", "grid")
     normalized.setdefault("cutoff_width_adaptive", 1.0)
     normalized.setdefault("system_conditioning", False)
+    # The values metatrain's checkpoint upgrades give to models trained before
+    # these hypers existed, i.e. the original PET architecture. Checkpoints are
+    # upgraded before reaching here, so this only matters for hand-built hypers.
+    normalized.setdefault("head_type", "per_target")
+    normalized.setdefault("num_head_layers", 2)
+    normalized.setdefault("readout_type", None)
+    normalized.setdefault("smooth_attention_cutoff", False)
     # `PETBackend.__init__` reads `hypers["long_range"]["enable"]` directly.
     # Checkpoints always carry the key; hand-built hypers may not, and the
     # wrapper keeps the long-range featurizer outside the backend anyway
@@ -98,18 +107,16 @@ _HEAD_PREFIXES: tuple[str, ...] = (
 
 
 def filter_state_dict(raw_sd: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
-    """Filter a (upgraded) PET checkpoint state dict down to the backend.
+    """Filter a PET state dict down to the backend.
 
-    The metatrain checkpoint layout nests the pure-torch core under a
-    ``backend.`` prefix and keeps the additive composition model, scaler,
-    long-range featurizer and ``finetune_config`` outside it. This keeps
+    ``PET`` nests its pure-torch core under a ``backend.`` prefix and keeps
+    the long-range featurizer and metatensor helpers outside it. This keeps
     only the ``backend.*`` keys (with the prefix stripped) and, among
     those, only the ``energy`` readout heads/last-layers, dropping any
     other output (e.g. ``non_conservative_forces``) so the result loads
     into an energy-only ``PETBackend`` with ``strict=True``.
 
-    :param raw_sd: State dict from the upgraded checkpoint's
-        ``model_state_dict``.
+    :param raw_sd: State dict of a loaded ``PET`` model.
     :return: Filtered state dict, keyed for ``PETBackend.load_state_dict``.
     """
     filtered: dict[str, torch.Tensor] = {}
@@ -125,21 +132,47 @@ def filter_state_dict(raw_sd: dict[str, torch.Tensor]) -> dict[str, torch.Tensor
     return filtered
 
 
-def decode_tensor_map_values(buffer: torch.Tensor) -> torch.Tensor:
-    """Decode a serialized ``TensorMap`` buffer to a flat tensor.
+def extract_energy_baseline(model: Any) -> tuple[torch.Tensor, torch.Tensor]:
+    """Read the energy composition weights and scale of a loaded model.
 
-    The metatrain composition / scaler modules store their weights as
-    ``TensorMap`` byte buffers (uint8 tensors). Decoding with
-    ``metatensor.torch.load_buffer`` returns a ``TensorMap``; the single
-    block's ``values`` tensor carries the actual numeric weights.
+    ``metatrain`` keeps the composition model and the scaler outside of the
+    architecture, in the :class:`metatrain.utils.wrapper.MetatrainModel`
+    wrapping it. When the model has uncertainties, its ``core`` is an LLPR
+    model, wrapping in turn the ``MetatrainModel`` that holds them.
 
-    :param buffer: ``uint8`` tensor holding the serialized TensorMap.
-    :return: The decoded ``values`` tensor from the single block.
+    :param model: ``MetatrainModel`` returned by
+        :func:`metatrain.utils.io.load_model`.
+    :return: The per-type composition energies, shaped ``[num_types]`` and
+        ordered like the model's atomic types, and the scalar energy scale.
+    :raises ValueError: When the model has no energy composition weights or
+        no energy scale.
     """
-    import metatensor.torch as mts
+    from metatrain.composition import CompositionModel
+    from metatrain.llpr import LLPRUncertaintyModel
+    from metatrain.scaler import Scaler
 
-    tensor_map = mts.load_buffer(buffer)
-    return tensor_map.block(0).values
+    if isinstance(model.core, LLPRUncertaintyModel):
+        model = model.core.model
+
+    compositions = [
+        additive.model.weights["energy"]
+        for additive in model.additive_models
+        if isinstance(additive, CompositionModel) and "energy" in additive.model.weights
+    ]
+    if len(compositions) != 1:
+        raise ValueError(
+            "expected exactly one composition model with energy weights in the "
+            f"checkpoint, found {len(compositions)}"
+        )
+    if not isinstance(model.scaler, Scaler) or "energy" not in (
+        scales := model.scaler.model.scales
+    ):
+        raise ValueError("the checkpoint has no energy scale")
+
+    # [num_types, 1] -> [num_types], and [1, 1] -> []
+    composition_energy = compositions[0].block().values.squeeze(-1)
+    scale_energy = scales["energy"].block().values.reshape(())
+    return composition_energy.detach().clone(), scale_energy.detach().clone()
 
 
 @contextlib.contextmanager

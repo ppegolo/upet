@@ -189,6 +189,8 @@ the conservative forces / stress evaluations with the non-conservative forces / 
 uncertainty quantification, but not vice versa.
 
 
+.. _ase-rotational-averaging:
+
 Rotational averaging
 --------------------
 
@@ -198,7 +200,7 @@ than the overall model error, but in some cases (geometry optimization or
 phonon calculations of highly symmetric structures) it can be beneficial
 to enforce additional rotational averaging.
 
-Pass a ``rotational_average_order`` to the calculator:
+Pass ``rotational_average`` to the calculator:
 
 .. code-block:: python
 
@@ -210,41 +212,80 @@ Pass a ``rotational_average_order`` to the calculator:
        model="pet-mad-s",
        version="1.6.0",
        device="cpu",
-       rotational_average_order=3,
+       rotational_average={"max_angular_momentum_grid": 3, "batch_size": 8},
    )
    atoms.calc = calculator
    energy = atoms.get_potential_energy()
    forces = atoms.get_forces()
    stresses = atoms.get_stress()
 
-Predictions are averaged over a Lebedev quadrature of the O(3) group at
-the requested order (here 3). Higher orders are more accurate but
-costlier.
+The model is wrapped with :py:class:`metatomic.torch.o3.SymmetrizedModel`,
+which averages its predictions over a quadrature of the O(3) group: rotated
+and inverted copies of the structure are evaluated, and the predictions are
+rotated back before averaging. ``rotational_average`` is either ``True``, for
+the default settings of
+:py:meth:`SymmetrizedModel.wrap <metatomic.torch.o3.SymmetrizedModel.wrap>`,
+or a dictionary of its keyword arguments, in particular:
 
-By default, all transformed structures are evaluated in a single batch,
-which can be memory-intensive for large systems. Reduce memory pressure
-by setting ``rotational_average_batch_size`` to a smaller value:
+- ``max_angular_momentum_grid``: the degree of the quadrature, i.e. the
+  highest angular momentum averaged out exactly. Higher degrees are more
+  accurate but costlier.
+- ``batch_size``: the number of transformed structures evaluated at once
+  (32 by default). Reduce it to lower the memory usage for large systems.
+- ``include_inversion``: average over the proper rotations only (SO(3))
+  when ``False``.
+- ``random_transformation``: evaluate the average in a new random frame at
+  every call, e.g. for random frame averaging in molecular dynamics.
 
-.. code-block:: python
+The averages are accumulated in the dtype of the model, i.e. float32 for the
+UPET models. Pass ``dtype=torch.float64`` to the calculator for more accurate
+averages, at a higher cost.
 
-   from upet.ase import UPETCalculator
+The forces and stress are computed from the averaged energy, and every other
+output of the model is averaged as well: the energy uncertainty and ensemble
+(and the uncertainty warning, see :ref:`ase-uncertainty`) are rotational
+averages too. The only exception are the forces and stress uncertainties and
+ensembles, which the calculator computes without averaging. Differentiating
+every member of the energy ensemble for every rotation would be much slower, and
+the members of the non-conservative ensembles are not equivariant, so averaging
+them would remove most of their spread.
 
-   calculator = UPETCalculator(
-       model="pet-mad-s",
-       version="1.6.0",
-       device="cpu",
-       rotational_average_order=3,
-       rotational_average_batch_size=8,
-   )
-
-After the evaluation, rotational averaging error statistics are available
-on the calculator's ``results`` dictionary:
+After the evaluation, the standard deviation of the predictions over the
+rotations is available in the calculator's ``results`` dictionary:
 
 .. code-block:: python
 
    energy_rot_std = calculator.results["energy_rot_std"]
-   forces_rot_std = calculator.results["forces_rot_std"]
-   stresses_rot_std = calculator.results["stresses_rot_std"]
+
+``energies_rot_std`` holds the per-atom values when the per-atom energies
+are computed. With ``non_conservative`` forces or stress, ``forces_rot_std``
+(per atom, averaged over the Cartesian components) and ``stress_rot_std``
+(averaged over the components) are also available. The conservative forces
+and stress are derivatives of the energy, and have no such value.
+
+The same option is available in :py:func:`upet.get_upet` and
+:py:func:`upet.save_upet`, so that a rotationally averaged model can be saved
+and used by any simulation engine (LAMMPS, i-PI, ...):
+
+.. code-block:: python
+
+   from upet import save_upet
+
+   save_upet(
+       model="pet-mad",
+       size="s",
+       version="1.6.0",
+       output="pet-mad-s-averaged.pt",
+       rotational_average={"max_angular_momentum_grid": 3},
+   )
+
+.. note::
+
+   The ``rotational_average_order`` and ``rotational_average_batch_size``
+   options of previous versions are deprecated. They correspond to
+   ``rotational_average={"max_angular_momentum_grid": order,
+   "batch_size": batch_size}``, with the same Lebedev grid but fewer in-plane
+   rotations than before (``order + 1`` instead of ``2 * order + 1``).
 
 
 .. _ase-num-neighbors:

@@ -5,7 +5,9 @@ resolved :py:class:`ase.Atoms`. Whether the model provides these outputs at all
 is decided by the caller, which is the only one able to say so.
 """
 
-from typing import Tuple
+import contextlib
+import warnings
+from typing import Iterator, Tuple
 
 import numpy as np
 from ase import Atoms
@@ -30,6 +32,23 @@ UQ_NC_ERROR_MSG = (
     "The documentation lists the models providing uncertainty estimates "
     "for non-conservative outputs."
 )
+
+
+@contextlib.contextmanager
+def ignore_float32_averaging_warning() -> Iterator[None]:
+    """Silence the warning of rotationally averaged float32 models.
+
+    UPET models run in float32, and ``SymmetrizedModel`` warns about the accuracy
+    of float32 averages on every evaluation. The documentation suggests
+    ``dtype=torch.float64`` for more accurate averages instead.
+    """
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore",
+            message="SymmetrizedModel is running in float32",
+            category=UserWarning,
+        )
+        yield
 
 
 def stress_ensemble_to_voigt(stress_ensemble: np.ndarray) -> np.ndarray:
@@ -66,12 +85,15 @@ def run_direct_uq(
         per_atom = False
     else:
         unit = "eV"
-    outputs = calculator.run_model(
-        atoms,
-        outputs={
-            key: ModelOutput(unit=unit, sample_kind="atom" if per_atom else "system")
-        },
-    )
+    with ignore_float32_averaging_warning():
+        outputs = calculator.run_model(
+            atoms,
+            outputs={
+                key: ModelOutput(
+                    unit=unit, sample_kind="atom" if per_atom else "system"
+                )
+            },
+        )
 
     return outputs[key].block().values.detach().cpu().numpy().squeeze()
 
@@ -82,14 +104,15 @@ def run_gradient_ensemble_uq(
     key: str,
     gradients: Tuple[str, ...] = ("positions", "strain"),
 ):
-    output = calculator.run_model(
-        atoms,
-        outputs={
-            key: ModelOutput(
-                unit="eV", sample_kind="system", explicit_gradients=list(gradients)
-            )
-        },
-    )[key].block()
+    with ignore_float32_averaging_warning():
+        output = calculator.run_model(
+            atoms,
+            outputs={
+                key: ModelOutput(
+                    unit="eV", sample_kind="system", explicit_gradients=list(gradients)
+                )
+            },
+        )[key].block()
 
     results = {}
     for gradient in gradients:

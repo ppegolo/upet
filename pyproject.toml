@@ -23,10 +23,7 @@ maintainers = [
 ]
 
 dependencies = [
-    # TODO: temporary pin to metatensor/metatrain#1356 (variable number of
-    # neighbors of the adaptive cutoff); replace with the release including it.
-    # PyPI rejects direct references, so this must go before releasing upet.
-    "metatrain @ git+https://github.com/lab-cosmo/metatrain.git",
+    "metatrain>=2026.5, <2026.6",
     "metatomic-ase>=0.1.4, <0.2",
     "nvalchemi-toolkit-ops>=0.4.0,<0.5.0",
     "huggingface_hub",
@@ -56,6 +53,12 @@ classifiers = [
 [project.optional-dependencies]
 nvalchemi = [
     "nvalchemi-toolkit==0.2.0",
+    # nvalchemi-toolkit depends on hydra-core through nvidia-physicsnemo, and only
+    # the pre-releases of hydra-core 1.4 allow the omegaconf 2.4 metatrain needs.
+    # The later ones require a pre-release of omegaconf 2.4.1, whose version
+    # metatrain 2026.5 fails to parse on import.
+    "hydra-core>=1.4.0rc1",
+    "omegaconf>=2.4.0, <2.4.1",
 ]
 
 [project.urls]

@@ -1,12 +1,13 @@
 import warnings
 from pathlib import Path
-from typing import Dict, List, Literal, Optional, Union
+from typing import Any, Dict, List, Literal, Mapping, Optional, Tuple, Union
 
 import ase.calculators.calculator
 import numpy as np
 import torch
 from ase import Atoms
-from metatomic_ase import MetatomicCalculator, SymmetrizedCalculator
+from metatomic.torch import ModelOutput
+from metatomic_ase import MetatomicCalculator
 
 from .._models import (
     get_upet,
@@ -20,6 +21,7 @@ from ._uncertainty import (
     UQ_ERROR_MSG,
     UQ_GRAD_ERROR_MSG,
     UQ_NC_ERROR_MSG,
+    ignore_float32_averaging_warning,
     run_direct_uq,
     run_gradient_ensemble_uq,
     stress_ensemble_to_voigt,
@@ -54,6 +56,7 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
         dtype: Optional[torch.dtype] = None,
         checkpoint_path: Optional[Union[str, Path]] = None,
         variants: Optional[Dict[str, Optional[str]]] = None,
+        rotational_average: Optional[Union[bool, Mapping[str, Any]]] = None,
         rotational_average_order: Optional[int] = None,
         rotational_average_batch_size: Optional[int] = None,
         num_neighbors: Optional[int] = None,
@@ -118,10 +121,19 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
             uncertainty and non-conservative outputs will be taken from this variant.
             If not provided, the default variant for each output will be used
             (for example: ``energy`` with no variant specification).
-        :param rotational_average_order: order of the Lebedev-Laikov grid used for
-            averaging the prediction over rotations.
-        :param rotational_average_batch_size: batch size to use for the rotational
-            averaging. If `None`, all rotations will be computed at once.
+        :param rotational_average: average the predictions of the model (including
+            the energy uncertainty and ensemble, but not the forces and stress ones)
+            over rotations and inversion, with
+            :py:class:`metatomic.torch.o3.SymmetrizedModel`. ``True`` uses its default
+            settings, and a dictionary is forwarded as keyword arguments to
+            :py:meth:`~metatomic.torch.o3.SymmetrizedModel.wrap`, e.g.
+            ``{"max_angular_momentum_grid": 3, "batch_size": 8}``. The rotational
+            standard deviation of the energy (and of the non-conservative forces and
+            stress) is then stored in ``results``. See :ref:`ase-rotational-averaging`.
+        :param rotational_average_order: deprecated, use
+            ``rotational_average={"max_angular_momentum_grid": order}`` instead.
+        :param rotational_average_batch_size: deprecated, use
+            ``rotational_average={"batch_size": batch_size}`` instead.
         :param num_neighbors: target number of neighbors of the adaptive cutoff.
             Only available for models trained with a variable number of neighbors,
             and must be within the range the model was trained with (the
@@ -153,6 +165,12 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
             performed. Mainly for developers, defaults to False.
         """
         super().__init__()
+
+        rotational_average = _deprecated_rotational_average(
+            rotational_average,
+            rotational_average_order,
+            rotational_average_batch_size,
+        )
 
         # Branch 1: Loading from a local checkpoint
         if checkpoint_path is not None:
@@ -186,6 +204,7 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
                 version=version,
                 checkpoint_path=checkpoint_path,
                 num_neighbors=num_neighbors,
+                rotational_average=rotational_average,
             )
 
             # get_upet only scripts the inner model
@@ -253,13 +272,23 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
         )
         self.implemented_properties = self.calculator.implemented_properties
 
-        if rotational_average_order is not None:
-            self.calculator = SymmetrizedCalculator(
-                self.calculator,
-                l_max=rotational_average_order,
-                batch_size=rotational_average_batch_size,
-                store_rotational_std=True,
-            )
+        # averaged quantity -> its rotational variance output in the model
+        self._rotationally_averaged = rotational_average not in (None, False)
+        self._rotational_variance_keys: Dict[str, str] = {}
+        if self._rotationally_averaged:
+            averaged = {"energy": quantity_keys["energy"]["quantity"]}
+            if non_conservative in (True, "forces"):
+                averaged["forces"] = quantity_keys["non_conservative_force"]["quantity"]
+            if non_conservative in (True, "stress"):
+                averaged["stress"] = quantity_keys["non_conservative_stress"][
+                    "quantity"
+                ]
+            for result, key in averaged.items():
+                # the model can declare the output under its deprecated name
+                for name in (key, key.replace("_force", "_forces")):
+                    if f"o3::variance::{name}" in model_outputs:
+                        self._rotational_variance_keys[result] = f"o3::variance::{name}"
+                        break
 
     def check_state(self, atoms: Atoms, tol: float = 1e-15) -> List[str]:
         """
@@ -267,7 +296,7 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
         :py:class:`metatomic_ase.MetatomicCalculator`, which also tracks the
         ``atoms.info`` entries used as model inputs (such as ``charge`` and ``spin``).
         """
-        return self._base_calculator.check_state(atoms, tol=tol)
+        return self.calculator.check_state(atoms, tol=tol)
 
     def calculate(
         self, atoms: Atoms, properties: List[str], system_changes: List[str]
@@ -280,13 +309,11 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
         detail of ``atoms.get_energy()`` and related functions. See
         :py:meth:`ase.calculators.calculator.Calculator.calculate` for more information.
 
-        If the `rotational_average_order` parameter is set during initialization, the
-        prediction will be averaged over unique rotations in the Lebedev-Laikov grid of
-        a chosen order.
-
-        If the `rotational_average_batch_size` parameter is set during initialization,
-        averaging will be performed in batches of the given size to avoid out of memory
-        errors.
+        If the ``rotational_average`` parameter is set during initialization, the
+        predictions are averaged over rotations by the model itself, and the
+        rotational standard deviations are stored in ``results`` as
+        ``energy_rot_std`` (``energies_rot_std`` for per-atom energies), and as
+        ``forces_rot_std`` / ``stress_rot_std`` for non-conservative forces / stress.
         """
 
         super().calculate(
@@ -300,21 +327,65 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
         # (which ASE resets on system changes). This avoids stale results leaking
         # across structures.
         self.calculator.reset()
-        self.calculator.calculate(atoms, properties, system_changes)
+        variance_requests = self._rotational_variance_requests(properties)
+        # The rotational variances are evaluated in the same pass as the averaged
+        # predictions, which requires them to be requested per atom exactly when the
+        # energy is (i.e. for the per-atom ``energies``). `MetatomicCalculator` only
+        # takes these extra requests at construction, so update them on every call.
+        self.calculator._additional_output_requests = {
+            name: request for name, (_, request) in variance_requests.items()
+        }
+        with ignore_float32_averaging_warning():
+            self.calculator.calculate(atoms, properties, system_changes)
         self.results.update(self.calculator.results)
 
-    @property
-    def _base_calculator(self) -> MetatomicCalculator:
-        """The underlying calculator, unwrapped from rotational averaging."""
-        calc = self.calculator
-        if isinstance(calc, SymmetrizedCalculator):
-            return calc.base_calculator
-        return calc
+        for name, (result, _) in variance_requests.items():
+            variance = self.calculator.additional_outputs[name].block().values
+            # remove the negative round-off of (nearly) invariant predictions
+            std = variance.detach().cpu().double().clamp(min=0.0).sqrt().numpy()
+            self.results[result] = std.item() if std.size == 1 else std.reshape(-1)
+
+    def _rotational_variance_requests(
+        self, properties: List[str]
+    ) -> Dict[str, Tuple[str, ModelOutput]]:
+        """The rotational variance outputs to request with ``properties``, with the
+        key in ``results`` of their standard deviation."""
+        if not self._rotational_variance_keys or not any(
+            p in properties for p in ("energy", "energies", "forces", "stress")
+        ):
+            return {}
+        requests = {}
+        for quantity, name in self._rotational_variance_keys.items():
+            result = f"{quantity}_rot_std"
+            if quantity == "energy":
+                per_atom = "energies" in properties
+                if per_atom:
+                    result = "energies_rot_std"
+            else:
+                per_atom = quantity == "forces"
+            sample_kind = "atom" if per_atom else "system"
+            requests[name] = (result, ModelOutput(sample_kind=sample_kind))
+        return requests
+
+    def _unaveraged_ensemble_key(self, key: str) -> str:
+        """The ensemble to use for the forces / stress uncertainties.
+
+        These ensembles are not averaged over rotations. For the conservative ones,
+        every member of the energy ensemble would be differentiated for every rotated
+        copy of the structure, which is several times slower than the rest of the
+        averaged evaluation. The members of the non-conservative ones are not
+        equivariant, so averaging them would remove most of their spread, i.e. of the
+        uncertainty.
+        """
+        unsymmetrized = f"{key}/unsymmetrized"
+        if self._rotationally_averaged and unsymmetrized in self._model_outputs:
+            return unsymmetrized
+        return key
 
     @property
     def supports_uncertainty(self) -> bool:
         """Whether the calculator supports uncertainty quantification."""
-        return self._base_calculator._calculate_uncertainty
+        return self.calculator._calculate_uncertainty
 
     def _resolve_atoms(self, atoms: Optional[Atoms]) -> Atoms:
         """Fall back to the last calculated atoms when none are given."""
@@ -331,8 +402,7 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
     ) -> np.ndarray:
         """
         Calculate the energy uncertainty for a given :py:class:`ase.Atoms` object.
-        Note, that the uncertainty is not rotationally averaged, even when the
-        calculator is: it is requested from the base model directly.
+        When the calculator averages over rotations, so is the uncertainty.
 
         :param atoms: ASE atoms object. If ``None``, the last calculated atoms will be
             used.
@@ -343,7 +413,7 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
         if key not in self._model_outputs:
             raise NotImplementedError(UQ_ERROR_MSG.format(key="Energy uncertainty"))
         return run_direct_uq(
-            calculator=self._base_calculator,
+            calculator=self.calculator,
             atoms=self._resolve_atoms(atoms),
             key=key,
             per_atom=per_atom,
@@ -354,8 +424,8 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
     ) -> np.ndarray:
         """
         Calculate the energy ensemble for a given :py:class:`ase.Atoms` object.
-        Note, that the ensemble is not rotationally averaged, even when the
-        calculator is: it is requested from the base model directly.
+        When the calculator averages over rotations, so is every member of the
+        ensemble.
 
         :param atoms: ASE atoms object. If ``None``, the last calculated atoms will be
             used.
@@ -366,7 +436,7 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
         if key not in self._model_outputs:
             raise NotImplementedError(UQ_ERROR_MSG.format(key="Energy ensemble"))
         return run_direct_uq(
-            calculator=self._base_calculator,
+            calculator=self.calculator,
             atoms=self._resolve_atoms(atoms),
             key=key,
             per_atom=per_atom,
@@ -432,7 +502,7 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
         # Otherwise, for a conservaitve forces calculation and
         # non_conservative=False, we use the gradient ensemble forces UQ.
 
-        calc_nc_requested = self._base_calculator.parameters["non_conservative"] in (
+        calc_nc_requested = self.calculator.parameters["non_conservative"] in (
             True,
             "forces",
         )
@@ -449,9 +519,9 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
                 else:
                     raise NotImplementedError(UQ_NC_ERROR_MSG.format(key="force"))
             forces_ensemble = run_direct_uq(
-                calculator=self._base_calculator,
+                calculator=self.calculator,
                 atoms=atoms,
-                key=key,
+                key=self._unaveraged_ensemble_key(key),
                 per_atom=True,
             )
             # Centering the non-conservative forces ensemble so the net force is zero,
@@ -470,9 +540,9 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
                     UQ_GRAD_ERROR_MSG.format(key="Energy ensemble")
                 )
             forces_ensemble = run_gradient_ensemble_uq(
-                calculator=self._base_calculator,
+                calculator=self.calculator,
                 atoms=atoms,
-                key=key,
+                key=self._unaveraged_ensemble_key(key),
                 gradients=("positions",),
             )["positions"]
         return forces_ensemble
@@ -530,7 +600,7 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
         :return: Stress uncertainty as numpy.ndarray with shape [6, n_ensemble] if
             ``voigt=True`` or [3, 3, n_ensemble] if ``voigt=False``, in eV/Angstrom^3.
         """
-        calc_nc_requested = self._base_calculator.parameters["non_conservative"] in (
+        calc_nc_requested = self.calculator.parameters["non_conservative"] in (
             True,
             "stress",
         )
@@ -542,9 +612,9 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
             if key not in self._model_outputs:
                 raise NotImplementedError(UQ_NC_ERROR_MSG.format(key="stress"))
             stress_ensemble = run_direct_uq(
-                calculator=self._base_calculator,
+                calculator=self.calculator,
                 atoms=self._resolve_atoms(atoms),
-                key=key,
+                key=self._unaveraged_ensemble_key(key),
                 per_atom=False,
             )
         else:
@@ -554,12 +624,44 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
                     UQ_GRAD_ERROR_MSG.format(key="Energy ensemble")
                 )
             stress_ensemble = run_gradient_ensemble_uq(
-                calculator=self._base_calculator,
+                calculator=self.calculator,
                 atoms=self._resolve_atoms(atoms),
-                key=key,
+                key=self._unaveraged_ensemble_key(key),
                 gradients=("strain",),
             )["strain"]
 
         if voigt:
             stress_ensemble = stress_ensemble_to_voigt(stress_ensemble)
         return stress_ensemble
+
+
+def _deprecated_rotational_average(
+    rotational_average: Optional[Union[bool, Mapping[str, Any]]],
+    order: Optional[int],
+    batch_size: Optional[int],
+) -> Optional[Union[bool, Mapping[str, Any]]]:
+    """Translate the deprecated rotational averaging options to
+    ``rotational_average``."""
+    if order is None and batch_size is None:
+        return rotational_average
+
+    warnings.warn(
+        "`rotational_average_order` and `rotational_average_batch_size` are "
+        "deprecated, use `rotational_average={'max_angular_momentum_grid': order, "
+        "'batch_size': batch_size}` instead",
+        DeprecationWarning,
+        stacklevel=3,
+    )
+    if rotational_average not in (None, False):
+        raise ValueError(
+            "`rotational_average` can not be combined with the deprecated "
+            "`rotational_average_order` and `rotational_average_batch_size`"
+        )
+    if order is None:
+        raise ValueError(
+            "`rotational_average_batch_size` requires `rotational_average_order`"
+        )
+    options: Dict[str, Any] = {"max_angular_momentum_grid": order}
+    if batch_size is not None:
+        options["batch_size"] = batch_size
+    return options
