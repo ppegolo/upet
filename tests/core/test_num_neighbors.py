@@ -100,9 +100,3 @@ def test_get_upet_num_neighbors_out_of_range():
     # no published model is trained with a range reaching this far
     with pytest.raises(ValueError, match="num_neighbors"):
         get_upet(model="pet-mad", size="xs", num_neighbors=10_000)
-
-
-# TODO: once a checkpoint trained with `variable_num_neighbors_adaptive` is
-# published, check that `get_upet(..., num_neighbors=n)` changes the predictions
-# for n within the range, and that the exported model keeps the value after
-# `torch.jit.script` and `save_upet`.

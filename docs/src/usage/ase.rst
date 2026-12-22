@@ -34,7 +34,7 @@ is formed by combining the model family and the size, e.g. ``pet-mad-s``,
    from ase.build import bulk
 
    atoms = bulk("Si", cubic=True, a=5.43, crystalstructure="diamond")
-   calculator = UPETCalculator(model="pet-mad-s", version="1.6.0", device="cpu")
+   calculator = UPETCalculator(model="pet-mad-s", version="2.0.0", device="cpu")
    atoms.calc = calculator
 
    energy = atoms.get_potential_energy()
@@ -77,7 +77,7 @@ You can download a checkpoint from the `HuggingFace repository
 
 .. code-block:: bash
 
-   wget https://huggingface.co/lab-cosmo/upet/resolve/main/models/pet-mad-s-v1.6.0.ckpt
+   wget https://huggingface.co/lab-cosmo/upet/resolve/main/models/pet-mad-s-v2.0.0.ckpt
 
 and then load the calculator from that local file (useful for fine-tuned
 checkpoints or reproducibility):
@@ -86,7 +86,7 @@ checkpoints or reproducibility):
 
    from upet.ase import UPETCalculator
 
-   calculator = UPETCalculator(checkpoint_path="pet-mad-s-v1.6.0.ckpt", device="cpu")
+   calculator = UPETCalculator(checkpoint_path="pet-mad-s-v2.0.0.ckpt", device="cpu")
 
 
 .. _ase-non-conservative:
@@ -112,7 +112,7 @@ when constructing the calculator:
 
    atoms = bulk("Si", cubic=True, a=5.43, crystalstructure="diamond")
    calculator = UPETCalculator(
-       model="pet-mad-s", version="1.6.0", device="cpu", non_conservative=True
+       model="pet-mad-s", version="2.0.0", device="cpu", non_conservative=True
    )
    atoms.calc = calculator
 
@@ -148,7 +148,7 @@ coefficients, and so on).
 
 Energy uncertainty and ensemble can be obtained using the corresponding
 ``get_energy_uncertainty`` and ``get_energy_ensemble`` methods of the
-:py:class:`~upet.calculator.UPETCalculator`:
+:py:class:`~upet.ase.UPETCalculator`:
 
 .. code-block:: python
 
@@ -156,7 +156,7 @@ Energy uncertainty and ensemble can be obtained using the corresponding
    from ase.build import bulk
 
    atoms = bulk("Si", cubic=True, a=5.43, crystalstructure="diamond")
-   calculator = UPETCalculator(model="pet-mad-s", version="1.6.0", device="cpu")
+   calculator = UPETCalculator(model="pet-mad-s", version="2.0.0", device="cpu")
    atoms.calc = calculator
 
    energy = atoms.get_potential_energy()
@@ -210,7 +210,7 @@ Pass ``rotational_average`` to the calculator:
    atoms = bulk("Si", cubic=True, a=5.43, crystalstructure="diamond")
    calculator = UPETCalculator(
        model="pet-mad-s",
-       version="1.6.0",
+       version="2.0.0",
        device="cpu",
        rotational_average=True,
    )
@@ -264,7 +264,10 @@ rotations is available in the calculator's ``results`` dictionary:
 are computed. With ``non_conservative`` forces or stress, ``forces_rot_std``
 (per atom, averaged over the Cartesian components) and ``stress_rot_std``
 (averaged over the components) are also available. The conservative forces
-and stress are derivatives of the energy, and have no such value.
+and stress are derivatives of the energy, and have no such value. The net force
+on the structure is removed before computing ``forces_rot_std``, as for the
+forces themselves. This is not the case of the ``o3::variance`` outputs of the
+models from ``get_upet`` and ``save_upet``.
 
 The same option is available in :py:func:`upet.get_upet` and
 :py:func:`upet.save_upet`, so that a rotationally averaged model can be saved
@@ -277,7 +280,7 @@ and used by any simulation engine (LAMMPS, i-PI, ...):
    save_upet(
        model="pet-mad",
        size="s",
-       version="1.6.0",
+       version="2.0.0",
        output="pet-mad-s-averaged.pt",
        rotational_average=True,
    )
@@ -293,7 +296,7 @@ and used by any simulation engine (LAMMPS, i-PI, ...):
 
 .. _ase-num-neighbors:
 
-Number of neighbors of the adaptive cutoff
+Setting the number of neighbors of the adaptive cutoff
 ------------------------------------------
 
 UPET models with an adaptive cutoff choose a cutoff radius for each atom
@@ -308,10 +311,12 @@ targets, and the target can be chosen at evaluation time with
    from upet.ase import UPETCalculator
 
    calculator = UPETCalculator(
-       checkpoint_path="path/to/model.ckpt",
-       device="cpu",
-       num_neighbors=16,
+       model="pet-mad-s", version="2.0.0", device="cpu", num_neighbors=16
    )
+
+This is the case of the PET-MAD v2.0.0 models, with the following ranges:
+8 to 32 neighbors for XS (16 by default), 16 to 64 for S (24 by default) and
+24 to 72 for M (32 by default).
 
 Fewer neighbors make the model faster, more neighbors let each atom see
 further. The value must be within the range the model was trained with,
@@ -353,7 +358,7 @@ Then combine both calculators with ``ase.calculators.mixing.SumCalculator``:
 
    device = "cuda" if torch.cuda.is_available() else "cpu"
 
-   calc_upet = UPETCalculator(model="pet-mad-s", version="1.6.0", device=device)
+   calc_upet = UPETCalculator(model="pet-mad-s", version="2.0.0", device=device)
    dft_d3 = TorchDFTD3Calculator(device=device, xc="r2scan", damping="bj")
 
    combined_calc = SumCalculator([calc_upet, dft_d3])

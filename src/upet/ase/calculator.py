@@ -6,11 +6,12 @@ import ase.calculators.calculator
 import numpy as np
 import torch
 from ase import Atoms
+from metatensor.torch import TensorMap
 from metatomic.torch import ModelOutput
 from metatomic_ase import MetatomicCalculator
 
 from .._models import (
-    get_upet,
+    _get_scripted_upet,
     parse_checkpoint_filename,
     upet_resolve_model,
 )
@@ -21,6 +22,7 @@ from ._uncertainty import (
     UQ_ERROR_MSG,
     UQ_GRAD_ERROR_MSG,
     UQ_NC_ERROR_MSG,
+    _NetForceRemover,
     ignore_float32_averaging_warning,
     run_direct_uq,
     run_gradient_ensemble_uq,
@@ -71,11 +73,11 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
             Can be one of the following:
 
             - "pet-mad-xs": PET-MAD model (size "xs", materials, surfaces and
-              molecules, r2SCAN; versions 1.6.0 and 1.5.0)
+              molecules, r2SCAN; versions 2.0.0, 1.6.0 and 1.5.0)
             - "pet-mad-s": PET-MAD model (size "s", materials, surfaces and
-              molecules, r2SCAN; versions 1.6.0 and 1.5.0)
+              molecules, r2SCAN; versions 2.0.0, 1.6.0 and 1.5.0)
             - "pet-mad-m": PET-MAD model (size "m", materials, surfaces and
-              molecules, r2SCAN; version 1.6.0)
+              molecules, r2SCAN; versions 2.0.0 and 1.6.0)
             - "pet-omat-xs": PET-OMat model (size "xs", materials, PBE)
             - "pet-omat-s": PET-OMat model (size "s", materials, PBE)
             - "pet-omat-m": PET-OMat model (size "m", materials, PBE)
@@ -94,7 +96,7 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
             - "pet-mols-s": PET-MOLS model (size "s", organic molecular crystals,
               PBE0+MBD)
         :param version: version of the model to use. Defaults to the latest stable
-            version, which is 1.6.0 for the PET-MAD models.
+            version, which is 2.0.0 for the PET-MAD models.
 
             Deprecated model versions:
 
@@ -198,16 +200,17 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", category=UserWarning)
 
-            loaded_model = get_upet(
+            loaded_model = _get_scripted_upet(
                 model=model_name,
                 size=size,
                 version=version,
                 checkpoint_path=checkpoint_path,
                 num_neighbors=num_neighbors,
                 rotational_average=rotational_average,
+                transform=_NetForceRemover,
             )
 
-            # get_upet only scripts the inner model
+            # only the inner model is scripted
             # also run code in AtomisticModel as TorchScript
             loaded_model = torch.jit.script(loaded_model)
 
@@ -340,7 +343,7 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
         self.results.update(self.calculator.results)
 
         for name, (result, _) in variance_requests.items():
-            variance = self.calculator.additional_outputs[name].block().values
+            variance = _component_averaged(self.calculator.additional_outputs[name])
             # remove the negative round-off of (nearly) invariant predictions
             std = variance.detach().cpu().double().clamp(min=0.0).sqrt().numpy()
             self.results[result] = std.item() if std.size == 1 else std.reshape(-1)
@@ -633,6 +636,22 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
         if voigt:
             stress_ensemble = stress_ensemble_to_voigt(stress_ensemble)
         return stress_ensemble
+
+
+def _component_averaged(variance: TensorMap) -> torch.Tensor:
+    """The rotational variance of an output, averaged over its Cartesian components.
+
+    The variances are given for each irreducible part of the output, averaged over
+    its ``2 * o3_lambda + 1`` components. There is a single one for energies and
+    forces, and several for the stress.
+    """
+    total = torch.zeros_like(variance.block(0).values)
+    n_components = 0
+    for key, block in variance.items():
+        multiplicity = 2 * int(key["o3_lambda"]) + 1
+        total += multiplicity * block.values
+        n_components += multiplicity
+    return total / n_components
 
 
 def _deprecated_rotational_average(
