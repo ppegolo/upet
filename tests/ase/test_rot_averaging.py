@@ -5,6 +5,7 @@ import pytest
 from _utils import non_conservative_error_message, supports_non_conservative
 from ase.build import bulk
 from metatomic_ase import MetatomicCalculator
+from scipy.spatial.transform import Rotation
 
 from upet import get_upet, save_upet
 from upet._models import get_versions_for_model
@@ -123,10 +124,35 @@ def test_batched_calc_rot_averaging(batch_size):
     np.testing.assert_allclose(batched_stress, target_stress, atol=1e-6)
 
 
+def test_energy_rot_std():
+    """The rotational standard deviation of the energy of a cubic crystal must match
+    the one over random rotations: the rotations of a too coarse grid are symmetries
+    of the crystal, and give a standard deviation of zero."""
+    atoms = bulk("Si", cubic=True, a=5.43, crystalstructure="diamond")
+    calc = UPETCalculator(model="pet-mad-xs", version="1.6.0")
+    energies = []
+    for rotation in Rotation.random(100, random_state=0).as_matrix():
+        rotated = atoms.copy()
+        rotated.set_cell(atoms.cell.array @ rotation.T, scale_atoms=True)
+        rotated.calc = calc
+        energies.append(rotated.get_potential_energy())
+
+    atoms.calc = UPETCalculator(
+        model="pet-mad-xs", version="1.6.0", rotational_average=True
+    )
+    atoms.get_potential_energy()
+    np.testing.assert_allclose(
+        atoms.calc.results["energy_rot_std"], np.std(energies), rtol=0.25
+    )
+
+
 def test_deprecated_rot_averaging_options():
     atoms = _rattled("Si", 5.43)
     atoms.calc = UPETCalculator(
-        model="pet-mad-s", version="1.6.0", rotational_average=ROTATIONAL_AVERAGE
+        model="pet-mad-s",
+        version="1.6.0",
+        # twice the order
+        rotational_average={"max_angular_momentum_grid": 6, "batch_size": 8},
     )
     target_energy = atoms.get_potential_energy()
 

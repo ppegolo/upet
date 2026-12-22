@@ -499,7 +499,7 @@ def get_upet(
         (and inversion), with :py:class:`metatomic.torch.o3.SymmetrizedModel`.
         ``True`` uses its default settings, and a dictionary is forwarded as
         keyword arguments to :py:meth:`~metatomic.torch.o3.SymmetrizedModel.wrap`
-        (e.g. ``{"max_angular_momentum_grid": 3, "batch_size": 8}``). If ``None``,
+        (e.g. ``{"max_angular_momentum_grid": 6, "batch_size": 8}``). If ``None``,
         the model is not averaged. See :ref:`ase-rotational-averaging`.
     """
     exported_model = _get_upet_exported_atomistic_model(

@@ -127,11 +127,11 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
             :py:class:`metatomic.torch.o3.SymmetrizedModel`. ``True`` uses its default
             settings, and a dictionary is forwarded as keyword arguments to
             :py:meth:`~metatomic.torch.o3.SymmetrizedModel.wrap`, e.g.
-            ``{"max_angular_momentum_grid": 3, "batch_size": 8}``. The rotational
+            ``{"max_angular_momentum_grid": 6, "batch_size": 8}``. The rotational
             standard deviation of the energy (and of the non-conservative forces and
             stress) is then stored in ``results``. See :ref:`ase-rotational-averaging`.
         :param rotational_average_order: deprecated, use
-            ``rotational_average={"max_angular_momentum_grid": order}`` instead.
+            ``rotational_average={"max_angular_momentum_grid": 2 * order}`` instead.
         :param rotational_average_batch_size: deprecated, use
             ``rotational_average={"batch_size": batch_size}`` instead.
         :param num_neighbors: target number of neighbors of the adaptive cutoff.
@@ -647,8 +647,8 @@ def _deprecated_rotational_average(
 
     warnings.warn(
         "`rotational_average_order` and `rotational_average_batch_size` are "
-        "deprecated, use `rotational_average={'max_angular_momentum_grid': order, "
-        "'batch_size': batch_size}` instead",
+        "deprecated, use `rotational_average={'max_angular_momentum_grid': "
+        "2 * order, 'batch_size': batch_size}` instead",
         DeprecationWarning,
         stacklevel=3,
     )
@@ -661,7 +661,11 @@ def _deprecated_rotational_average(
         raise ValueError(
             "`rotational_average_batch_size` requires `rotational_average_order`"
         )
-    options: Dict[str, Any] = {"max_angular_momentum_grid": order}
+    # Resolving a response of angular momentum `order` takes a grid integrating its
+    # square exactly. The rotations of a grid of degree `order` can also all be
+    # symmetries of the structure (e.g. order 3 for cubic cells), which hides the
+    # rotational error of the model.
+    options: Dict[str, Any] = {"max_angular_momentum_grid": 2 * order}
     if batch_size is not None:
         options["batch_size"] = batch_size
     return options

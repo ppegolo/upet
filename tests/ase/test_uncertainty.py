@@ -208,7 +208,8 @@ def test_legacy_non_conservative_forces_uncertainty(model_name, ensemble_std, ll
     }
     results = calc.calculator.run_model(atoms, outputs)
     for result in results.values():
-        np.testing.assert_allclose(result.block().values.mean(), llpr, rtol=1e-3)
+        values = result.block().values.detach().numpy()
+        np.testing.assert_allclose(values.mean(), llpr, rtol=1e-3)
 
 
 def test_pet_mols_rejects_unsupported_elements():

@@ -212,7 +212,7 @@ Pass ``rotational_average`` to the calculator:
        model="pet-mad-s",
        version="1.6.0",
        device="cpu",
-       rotational_average={"max_angular_momentum_grid": 3, "batch_size": 8},
+       rotational_average=True,
    )
    atoms.calc = calculator
    energy = atoms.get_potential_energy()
@@ -225,11 +225,14 @@ and inverted copies of the structure are evaluated, and the predictions are
 rotated back before averaging. ``rotational_average`` is either ``True``, for
 the default settings of
 :py:meth:`SymmetrizedModel.wrap <metatomic.torch.o3.SymmetrizedModel.wrap>`,
-or a dictionary of its keyword arguments, in particular:
+or a dictionary of its keyword arguments, for example
+``{"max_angular_momentum_grid": 6, "batch_size": 8}``. The main ones are:
 
 - ``max_angular_momentum_grid``: the degree of the quadrature, i.e. the
   highest angular momentum averaged out exactly. Higher degrees are more
-  accurate but costlier.
+  accurate but costlier. Avoid degrees below 5 (the default for energy models):
+  with a degree of 3, all the rotations are symmetries of a cubic cell, so the
+  average has no effect and ``energy_rot_std`` is zero for cubic crystals.
 - ``batch_size``: the number of transformed structures evaluated at once
   (32 by default). Reduce it to lower the memory usage for large systems.
 - ``include_inversion``: average over the proper rotations only (SO(3))
@@ -276,16 +279,16 @@ and used by any simulation engine (LAMMPS, i-PI, ...):
        size="s",
        version="1.6.0",
        output="pet-mad-s-averaged.pt",
-       rotational_average={"max_angular_momentum_grid": 3},
+       rotational_average=True,
    )
 
 .. note::
 
    The ``rotational_average_order`` and ``rotational_average_batch_size``
    options of previous versions are deprecated. They correspond to
-   ``rotational_average={"max_angular_momentum_grid": order,
-   "batch_size": batch_size}``, with the same Lebedev grid but fewer in-plane
-   rotations than before (``order + 1`` instead of ``2 * order + 1``).
+   ``rotational_average={"max_angular_momentum_grid": 2 * order,
+   "batch_size": batch_size}``. This is a finer grid than in previous versions,
+   which underestimated ``energy_rot_std`` for cubic crystals.
 
 
 .. _ase-num-neighbors:

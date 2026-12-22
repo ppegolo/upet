@@ -22,7 +22,9 @@ Unreleased changes
   for other engines. The energy uncertainty and ensemble are now averaged as
   well, and ``forces_rot_std`` / ``stress_rot_std`` are only reported for
   non-conservative forces / stress. ``rotational_average_order`` and
-  ``rotational_average_batch_size`` are deprecated (#178, #180).
+  ``rotational_average_batch_size`` are deprecated, and now use a finer grid
+  for the same order: the previous one underestimated ``energy_rot_std`` for
+  cubic crystals (#178, #180).
 - Updated to ``metatrain`` v2026.5. ``pet-mols-s`` now only accepts the 12
   elements it was trained on. The uncertainties of the published checkpoints are
   unchanged: the non-conservative forces ones, which ``metatrain`` can not convert
