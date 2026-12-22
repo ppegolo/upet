@@ -123,15 +123,17 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
             uncertainty and non-conservative outputs will be taken from this variant.
             If not provided, the default variant for each output will be used
             (for example: ``energy`` with no variant specification).
-        :param rotational_average: average the predictions of the model (including
-            the energy uncertainty and ensemble, but not the forces and stress ones)
-            over rotations and inversion, with
-            :py:class:`metatomic.torch.o3.SymmetrizedModel`. ``True`` uses its default
-            settings, and a dictionary is forwarded as keyword arguments to
-            :py:meth:`~metatomic.torch.o3.SymmetrizedModel.wrap`, e.g.
-            ``{"max_angular_momentum_grid": 6, "batch_size": 8}``. The rotational
-            standard deviation of the energy (and of the non-conservative forces and
-            stress) is then stored in ``results``. See :ref:`ase-rotational-averaging`.
+        :param rotational_average: average the predictions of the model over rotations
+            and inversion, with :py:class:`metatomic.torch.o3.SymmetrizedModel`.
+            ``True`` uses its default settings: ``{"max_angular_momentum_grid": 5,
+            "include_inversion": True, "random_transformation": False,
+            "batch_size": 32}``. Pass a dictionary to change some of them, or any
+            other argument of
+            :py:meth:`~metatomic.torch.o3.SymmetrizedModel.wrap`. The energy
+            uncertainty and ensemble are averaged as well, but not the forces and
+            stress ones. The rotational standard deviation of the energy (and of the
+            non-conservative forces and stress) is then stored in ``results``. See
+            :ref:`ase-rotational-averaging`.
         :param rotational_average_order: deprecated, use
             ``rotational_average={"max_angular_momentum_grid": 2 * order}`` instead.
         :param rotational_average_batch_size: deprecated, use

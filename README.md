@@ -9,7 +9,7 @@
 > The PET-MAD-2 models are now available in the XS, S and M sizes! They cover 102
 > elements at the r2SCAN level of theory, and let you choose the number of neighbors
 > each atom sees when running the model, to trade accuracy for speed. Their energies
-> are referenced to **spin-polarized** isolated atoms by default to yeild more accurate
+> are referenced to **spin-polarized** isolated atoms by default to yield more accurate
 > atomization energies, so they are not directly comparable to older versions of the
 > PET-MAD models. Check out the [documentation](https://lab-cosmo.github.io/upet/latest/models.html)
 > for more details. Try them out and let us know what you think!
