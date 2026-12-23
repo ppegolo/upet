@@ -134,7 +134,6 @@ class UPETWrapper(nn.Module, BaseModelMixin):
         composition_energy: torch.Tensor,
         scale_energy: torch.Tensor,
     ) -> None:
-        from metatrain.pet.modules.adaptive_cutoff import check_num_neighbors_adaptive
         from metatrain.pet.modules.backend import PETBackend
 
         super().__init__()
@@ -143,15 +142,7 @@ class UPETWrapper(nn.Module, BaseModelMixin):
         self.hypers = normalize_hypers(hypers)
 
         self.backend = PETBackend(self.hypers, self.atomic_types)
-        # The backend does not read the adaptive-cutoff targets from the
-        # hypers: like ``PET.set_num_neighbors_adaptive``, check them and set
-        # them right after creating it (the backend setter itself is private
-        # and does not validate its arguments).
-        check_num_neighbors_adaptive(
-            self.hypers["num_neighbors_adaptive"],
-            self.hypers["variable_num_neighbors_adaptive"],
-            adaptive_cutoff=self.hypers["num_neighbors_adaptive"] is not None,
-        )
+        # not read from the hypers by the backend
         self.backend._set_num_neighbors_adaptive(
             self.hypers["num_neighbors_adaptive"],
             self.hypers["variable_num_neighbors_adaptive"],
@@ -677,10 +668,6 @@ class UPETWrapper(nn.Module, BaseModelMixin):
                 "with `version`)."
             )
 
-        # Let metatrain read the checkpoint: it upgrades any layout it knows
-        # (architecture checkpoints written before the `MetatrainModel`
-        # wrapper, LLPR-wrapped ones, ...) and loads the best weights. The
-        # composition model and scaler live in the wrapper, not in `PET`.
         with warnings.catch_warnings():
             # the wrapper has no uncertainties
             warnings.filterwarnings(
