@@ -125,14 +125,8 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
             (for example: ``energy`` with no variant specification).
         :param rotational_average: average the predictions of the model over rotations
             and inversion, with :py:class:`metatomic.torch.o3.SymmetrizedModel`.
-            ``True`` uses its default settings: ``{"max_angular_momentum_grid": 5,
-            "include_inversion": True, "random_transformation": False,
-            "batch_size": 32}``. Pass a dictionary to change some of them, or any
-            other argument of
-            :py:meth:`~metatomic.torch.o3.SymmetrizedModel.wrap`. The energy
-            uncertainty and ensemble are averaged as well, but not the forces and
-            stress ones. The rotational standard deviation of the energy is then
-            stored in ``results["energy_rot_std"]``. See
+            ``True`` uses a grid of degree 5, and a dictionary is forwarded as keyword
+            arguments to :py:meth:`~metatomic.torch.o3.SymmetrizedModel.wrap`. See
             :ref:`ase-rotational-averaging`.
         :param rotational_average_order: deprecated, use
             ``rotational_average={"max_angular_momentum_grid": 2 * order}`` instead.
@@ -141,9 +135,8 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
         :param num_neighbors: target number of neighbors of the adaptive cutoff.
             Only available for models trained with a variable number of neighbors,
             and must be within the range the model was trained with (the
-            ``variable_num_neighbors_adaptive`` hyper-parameter). Smaller values make
-            the model faster, larger values make it see further. If ``None``, the
-            default of the model is used.
+            ``variable_num_neighbors_adaptive`` hyper-parameter). If ``None``, the
+            default of the model is used. See :ref:`ase-num-neighbors`.
         :param device: torch device to use for the calculation. If `None`, we will try
             the options in the model's `supported_device` in order.
         :param non_conservative: whether to use the non-conservative regime of forces

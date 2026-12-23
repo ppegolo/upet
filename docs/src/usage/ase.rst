@@ -217,32 +217,23 @@ Pass ``rotational_average=True`` to the calculator to enable it:
    stress = atoms.get_stress()
 
 The predictions are then averaged over a grid of rotations and their inversions,
-with :py:class:`metatomic.torch.o3.SymmetrizedModel`. ``True`` uses its default
-settings, and is the same as:
-
-.. code-block:: python
-
-   rotational_average = {
-       "max_angular_momentum_grid": 5,
-       "include_inversion": True,
-       "random_transformation": False,
-       "batch_size": 32,
-   }
-
-Pass a dictionary to change some of them. It can contain any keyword argument of
+with :py:class:`metatomic.torch.o3.SymmetrizedModel`. Pass a dictionary instead of
+``True`` to change the settings. It can contain any keyword argument of
 :py:meth:`SymmetrizedModel.wrap <metatomic.torch.o3.SymmetrizedModel.wrap>`:
 
 - ``max_angular_momentum_grid``: the degree of the grid, i.e. the highest angular
-  momentum averaged out exactly. Higher degrees are more accurate but costlier.
+  momentum averaged out exactly (5 by default). Higher degrees are more accurate but
+  costlier.
   Avoid degrees from 1 to 4: with a degree of 3, all the rotations are symmetries of
   a cubic cell, so the average has no effect and ``energy_rot_std`` is zero for
   cubic crystals.
-- ``include_inversion``: average over the rotations only when ``False``.
-- ``random_transformation``: apply a new random rotation to the grid at every call.
+- ``include_inversion``: average over the inversion as well (``True`` by default).
+- ``random_transformation``: apply a new random rotation to the grid at every call
+  (``False`` by default).
   With ``"max_angular_momentum_grid": 0``, the model is evaluated in a single random
   orientation, e.g. for molecular dynamics.
-- ``batch_size``: the number of rotated structures evaluated at once. Reduce it to
-  lower the memory usage for large systems.
+- ``batch_size``: the number of rotated structures evaluated at once (32 by default).
+  Reduce it to lower the memory usage for large systems.
 
 The averages are accumulated in the dtype of the model, i.e. float32 for the
 UPET models. Pass ``dtype=torch.float64`` to the calculator for more accurate
@@ -303,20 +294,11 @@ targets, and the target can be chosen at evaluation time with
        model="pet-mad-s", version="2.0.0", device="cpu", num_neighbors=16
    )
 
-This is the case of the PET-MAD v2.0.0 models, with the following ranges:
-8 to 32 neighbors for XS (16 by default), 16 to 64 for S (24 by default) and
-24 to 72 for M (32 by default).
+This is the case of the PET-MAD v2.0.0 models, see :ref:`models` for their ranges.
+Fewer neighbors make the model faster, more neighbors let each atom see further.
 
-Fewer neighbors make the model faster, more neighbors let each atom see
-further. The value must be within the range the model was trained with,
-otherwise a ``ValueError`` reports that range. Models trained with a fixed
-number of neighbors only accept their own default, and leaving
-``num_neighbors`` unset always uses the default of the model.
-
-The value is fixed when the model is loaded, and it is stored in the
-exported model: :py:func:`upet.get_upet` and :py:func:`upet.save_upet`
-accept the same ``num_neighbors`` argument, to use it in the other engines
-(LAMMPS, i-PI, ...).
+:py:func:`upet.get_upet` and :py:func:`upet.save_upet` accept the same option, to use
+it in the other engines (LAMMPS, i-PI, ...).
 
 .. note::
 

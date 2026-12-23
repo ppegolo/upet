@@ -40,13 +40,10 @@ always get the latest release:
 
    calculator = UPETCalculator(model="pet-mad-s", device="cuda")
 
-Be careful with the energies: in v2.0.0 they are referenced to spin-polarized
-isolated atoms, while v1.6.0 used non-spin-polarized ones, which changes them by up
-to a few eV per atom. Pass ``variants={"energy": "nsp"}`` to get them with the
-reference of v1.6.0. Even then, energies from different versions come from different
-models, so do not mix them within a single study. All the previous versions remain
-available for reproducing earlier results: if your code does not set ``version``,
-pin it to keep using the same model. See :ref:`models` for the other changes.
+The energies have another reference by default, see :ref:`models` for how to get the
+one of v1.6.0. Even then, energies from different versions come from different models,
+so do not mix them within a single study. All the previous versions remain available:
+if your code does not set ``version``, pin it to reproduce earlier results.
 
 
 **Q: The model is slow for my application. What should I do?**

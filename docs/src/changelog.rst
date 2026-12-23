@@ -18,23 +18,20 @@ Unreleased changes
   <upet.nvalchemi.UPETWrapper.from_checkpoint>`, to choose the target
   number of neighbors of the adaptive cutoff of models trained with a
   variable number of neighbors (#180).
-- Rotational averaging now wraps the model itself with metatomic's
-  :py:class:`~metatomic.torch.o3.SymmetrizedModel`, instead of the deprecated
-  ``SymmetrizedCalculator``. It is controlled by a new ``rotational_average``
-  option of :py:class:`~upet.ase.UPETCalculator`, :py:func:`~upet.get_upet`
-  and :py:func:`~upet.save_upet`, so that averaged models can also be saved
-  for other engines. The energy uncertainty and ensemble are now averaged as
-  well, and ``forces_rot_std`` / ``stress_rot_std`` are no longer available.
-  ``rotational_average_order`` and ``rotational_average_batch_size`` are
-  deprecated, and now use a finer grid for the same order: the previous one
-  underestimated ``energy_rot_std`` for cubic crystals (#178, #180).
+- Added a ``rotational_average`` option to :py:class:`~upet.ase.UPETCalculator`,
+  :py:func:`~upet.get_upet` and :py:func:`~upet.save_upet`, so that averaged models
+  can also be saved for other engines. The energy uncertainty and ensemble are now
+  averaged as well (#178, #180).
+- Deprecated ``rotational_average_order`` and ``rotational_average_batch_size``. They
+  now use a finer grid for the same order: the previous one underestimated
+  ``energy_rot_std`` for cubic crystals. ``forces_rot_std`` and ``stress_rot_std``
+  are no longer available.
 - Updated to ``metatrain`` v2026.5. ``pet-mols-s`` now only accepts the 12
   elements it was trained on.
 - The non-conservative uncertainties and ensembles of PET-MAD v1.6.0 now raise a
   ``NotImplementedError``: the forces ones are not calibrated with ``metatrain``
   v2026.5, and the stress ones were always ``NaN``. Use the conservative ones, or
   PET-MAD v2.0.0.
-
 
 0.3.1
 -----
