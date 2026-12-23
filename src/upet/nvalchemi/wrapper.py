@@ -57,6 +57,7 @@ Notes
 from __future__ import annotations
 
 import contextlib
+import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -681,7 +682,12 @@ class UPETWrapper(nn.Module, BaseModelMixin):
         # (architecture checkpoints written before the `MetatrainModel`
         # wrapper, LLPR-wrapped ones, ...) and loads the best weights. The
         # composition model and scaler live in the wrapper, not in `PET`.
-        loaded = load_checkpoint(checkpoint_path)
+        with warnings.catch_warnings():
+            # the wrapper has no uncertainties
+            warnings.filterwarnings(
+                "ignore", message="the uncertainty of the per-atom target"
+            )
+            loaded = load_checkpoint(checkpoint_path)
         if not isinstance(loaded, MetatrainModel):
             raise ValueError(
                 f"'{checkpoint_path}' is not a metatrain checkpoint (exported "

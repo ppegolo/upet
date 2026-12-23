@@ -3,7 +3,6 @@ import re
 import numpy as np
 import pytest
 from ase.build import bulk
-from metatomic.torch import ModelOutput
 
 from upet._models import get_versions_for_model
 from upet._version import UPET_AVAILABLE_MODELS
@@ -106,15 +105,15 @@ def test_gradient_ensemble_uncertainty_quantification(model_name):
 
 def test_direct_forces_stress_uncertainty_quantification():
     atoms = bulk("Si", cubic=True, a=5.43, crystalstructure="diamond")
-    calc = UPETCalculator(model="pet-mad-xs", version="1.6.0")
-    nc_calc = UPETCalculator(model="pet-mad-xs", version="1.6.0", non_conservative=True)
+    calc = UPETCalculator(model="pet-mad-xs", version="2.0.0")
+    nc_calc = UPETCalculator(model="pet-mad-xs", version="2.0.0", non_conservative=True)
 
     atoms.calc = calc
     forces = atoms.get_forces()
     stress = atoms.get_stress()
     atoms.calc = nc_calc
     nc_forces = atoms.get_forces()
-    # nc_stress = atoms.get_stress()
+    nc_stress = atoms.get_stress()
 
     forces_uncertainty = calc.get_forces_uncertainty(atoms)
     forces_ensemble = calc.get_forces_ensemble(atoms)
@@ -141,14 +140,14 @@ def test_direct_forces_stress_uncertainty_quantification():
     assert np.allclose(
         nc_forces_uncertainty, np.std(nc_forces_ensemble, axis=2), atol=1e-6
     )
-    # assert np.allclose(
-    #     nc_stress_uncertainty, np.std(nc_stress_ensemble, axis=1), atol=1e-6
-    # )
+    assert np.allclose(
+        nc_stress_uncertainty, np.std(nc_stress_ensemble, axis=1), atol=1e-6
+    )
 
     assert np.allclose(np.mean(forces_ensemble, axis=2), forces, atol=1e-4)
     assert np.allclose(np.mean(nc_forces_ensemble, axis=2), nc_forces, atol=1e-4)
     assert np.allclose(np.mean(stress_ensemble, axis=1), stress, atol=1e-4)
-    # assert np.allclose(np.mean(nc_stress_ensemble, axis=1), nc_stress, atol=1e-4)
+    assert np.allclose(np.mean(nc_stress_ensemble, axis=1), nc_stress, atol=1e-4)
 
 
 def test_direct_forces_stress_uncertainty_quantification_raises_errors():
@@ -185,31 +184,21 @@ def test_direct_forces_stress_uncertainty_quantification_raises_errors():
         calc.get_stress_ensemble(atoms)
 
 
-@pytest.mark.parametrize(
-    "model_name, ensemble_std, llpr",
-    [
-        ("pet-mad-xs", 0.13865262, 0.16813846),
-        ("pet-mad-s", 0.07942930, 0.10285059),
-    ],
-)
-def test_legacy_non_conservative_forces_uncertainty(model_name, ensemble_std, llpr):
-    """The per-atom uncertainties of the published checkpoints must stay the ones they
-    were calibrated for (reference values from metatrain 2026.4.1), instead of being
-    scaled twice."""
-    atoms = bulk("SiC", "zincblende", a=4.36, cubic=True)
-    atoms.rattle(0.05)
-    calc = UPETCalculator(model=model_name, version="1.6.0")
-
-    uncertainty = calc.get_forces_uncertainty(atoms, non_conservative=True)
-    np.testing.assert_allclose(uncertainty.mean(), ensemble_std, rtol=1e-3)
-
-    outputs = {
-        "mtt::aux::non_conservative_force_uncertainty": ModelOutput(sample_kind="atom")
-    }
-    results = calc.calculator.run_model(atoms, outputs)
-    for result in results.values():
-        values = result.block().values.detach().numpy()
-        np.testing.assert_allclose(values.mean(), llpr, rtol=1e-3)
+def test_uncalibrated_non_conservative_uncertainty_raises_error():
+    atoms = bulk("Si", cubic=True, a=5.43, crystalstructure="diamond")
+    calc = UPETCalculator(model="pet-mad-xs", version="1.6.0")
+    message = (
+        "Non-conservative uncertainties/ensembles of PET-MAD v1.6.0 are not supported, "
+        "since they are not calibrated. Use the conservative ones, or PET-MAD v2.0.0."
+    )
+    for method in (
+        calc.get_forces_uncertainty,
+        calc.get_forces_ensemble,
+        calc.get_stress_uncertainty,
+        calc.get_stress_ensemble,
+    ):
+        with pytest.raises(NotImplementedError, match=re.escape(message)):
+            method(atoms, non_conservative=True)
 
 
 def test_pet_mols_rejects_unsupported_elements():
@@ -224,11 +213,11 @@ def test_uncertainty_with_rotational_averaging():
     atoms = bulk("Si", cubic=True, a=5.43, crystalstructure="diamond")
     atoms.rattle(0.05)
     calc = UPETCalculator(
-        model="pet-mad-s",
-        version="1.6.0",
+        model="pet-mad-xs",
+        version="2.0.0",
         rotational_average={"max_angular_momentum_grid": 3, "batch_size": 8},
     )
-    plain_calc = UPETCalculator(model="pet-mad-s", version="1.6.0")
+    plain_calc = UPETCalculator(model="pet-mad-xs", version="2.0.0")
 
     # the energy uncertainty and ensemble are averaged over rotations, like the
     # energy itself: close to, but not exactly, the ones of the plain model
