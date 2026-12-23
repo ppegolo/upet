@@ -8,8 +8,6 @@ Unreleased changes
   ``pet-mad-xs``, ``pet-mad-s`` and ``pet-mad-m``. Their energies are referenced to
   spin-polarized isolated atoms: use ``variants={"energy": "nsp"}`` for the
   reference of PET-MAD v1.6.0. See :ref:`models`.
-- Importing ``upet.calculator`` now raises an ``ImportError``: use ``upet.ase`` and
-  ``upet.ase.dos`` instead.
 - Fixed :py:class:`~upet.ase.UPETCalculator` leaking stale per-atom results
   across structures when ``rotational_average_order`` is set (#165).
 - Fixed :py:class:`~upet.ase.UPETCalculator` returning cached results when only

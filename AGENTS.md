@@ -34,8 +34,7 @@ Package layout (`src/upet/`):
 - `_models.py` — core, ecosystem-agnostic model registry shared by both connectors below: resolves `(model, size, version)` → local checkpoint path via HuggingFace. `CHECKPOINT_NAME_PATTERN` defines the canonical name format `pet-{family}-{size}-v{X.Y.Z}.ckpt`; everything else (`get_available_models`, `get_sizes_for_model`, `get_versions_for_model`, `upet_resolve_model`, `parse_checkpoint_filename`, `_resolve_and_download_checkpoint`) parses names against it. `_get_upet_repo_files()` is `lru_cache`d — tests that rely on a fresh HF listing must clear it.
 - `_metadata.py` — per-model metadata (cutoffs, supported elements, etc.) attached to loaded models.
 - `utils.py` — core shared helpers (HF URL construction).
-- `calculator.py` — removed import path, only raises an `ImportError` naming the new ones.
-- `explore/` — deprecated shim kept for backwards compatibility; it just re-exports from `ase/` (below) and emits a `DeprecationWarning` on import. New code should not add to it.
+- `calculator.py` / `explore/` — deprecated shims kept for backwards compatibility; both just re-export from `ase/` (below) and emit a `DeprecationWarning` on import. New code should not add to these.
 - `ase/` — primary building block #1: the ASE ecosystem connector.
   - `calculator.py` — the primary user API. `UPETCalculator` is an ASE `Calculator` wrapping `metatomic_ase.MetatomicCalculator`; it accepts either `model`+`version`+`device` or a local `checkpoint_path`, and exposes extras like `non_conservative`, `rotational_average`, `get_energy_uncertainty`, `get_energy_ensemble`.
   - `dos/` — byproduct: PET-MAD-DOS. `calculator.py` has `PETMADDOSCalculator` (`calculate_dos` / `calculate_bandgap` / `calculate_efermi`); `_models.py` has the DOS-specific model loaders plus `CNNModel` (the bandgap/Fermi-level CNN); `utils.py` has DOS math helpers (electron counting, Fermi–Dirac, eigenvalue broadening).

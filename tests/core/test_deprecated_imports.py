@@ -3,8 +3,7 @@
 ``upet.calculator`` and ``upet.explore`` were the pre-restructure public
 paths for ``UPETCalculator``/``PETMADDOSCalculator`` and
 ``PETMADFeaturizer`` respectively. ``upet.utils.align_dos`` was the
-pre-restructure path for ``align_dos``. ``upet.calculator`` now raises an error
-naming the new paths. The other ones must keep working (with a
+pre-restructure path for ``align_dos``. They must keep working (with a
 ``DeprecationWarning``) so external code importing from them doesn't break.
 """
 
@@ -19,9 +18,15 @@ def _fresh_import(module_name):
     return importlib.import_module(module_name)
 
 
-def test_calculator_path_is_removed():
-    with pytest.raises(ImportError, match="from upet.ase import UPETCalculator"):
-        _fresh_import("upet.calculator")
+def test_calculator_shim_warns_and_reexports():
+    with pytest.warns(DeprecationWarning, match="upet.calculator is deprecated"):
+        shim = _fresh_import("upet.calculator")
+
+    from upet.ase import UPETCalculator
+    from upet.ase.dos import PETMADDOSCalculator
+
+    assert shim.UPETCalculator is UPETCalculator
+    assert shim.PETMADDOSCalculator is PETMADDOSCalculator
 
 
 def test_explore_shim_warns_and_reexports():
