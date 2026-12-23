@@ -312,32 +312,14 @@ def symmetrize_model(
     model: AtomisticModel,
     rotational_average: Optional[Union[bool, Mapping[str, Any]]],
 ) -> AtomisticModel:
-    """Wrap an exported model so that its outputs are averaged over rotations.
-
-    The wrapping is done by :py:meth:`metatomic.torch.o3.SymmetrizedModel.wrap`,
-    so that the resulting model is a regular ``AtomisticModel``: it can be scripted,
-    saved, and used by any simulation engine.
-
-    :param model: The exported (not scripted) model to wrap.
-    :param rotational_average: ``None`` or ``False`` to return ``model`` unchanged,
-        ``True`` to wrap it with the default settings of ``SymmetrizedModel.wrap``,
-        or a dictionary of keyword arguments for ``SymmetrizedModel.wrap`` (such as
-        ``max_angular_momentum_grid``, ``batch_size``, ``include_inversion`` or
-        ``random_transformation``).
-    :return: The wrapped model.
-    """
+    """Average the outputs of an exported model over rotations, with the options
+    described in :py:func:`get_upet`."""
     if rotational_average is None or rotational_average is False:
         return model
-    if rotational_average is True:
-        rotational_average = {}
-    elif not isinstance(rotational_average, Mapping):
-        raise TypeError(
-            "`rotational_average` must be a boolean or a dictionary of options for "
-            "`metatomic.torch.o3.SymmetrizedModel.wrap`, got "
-            f"{type(rotational_average).__name__}"
-        )
-
-    return SymmetrizedModel.wrap(model, **rotational_average)
+    options = {} if rotational_average is True else rotational_average
+    # The default grid of `SymmetrizedModel` depends on the outputs of the model. For
+    # the ones without non-conservative outputs, it only has symmetries of cubic cells.
+    return SymmetrizedModel.wrap(model, **{"max_angular_momentum_grid": 5, **options})
 
 
 def _get_upet_exported_atomistic_model(

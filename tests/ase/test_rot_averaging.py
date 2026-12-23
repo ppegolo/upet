@@ -116,12 +116,20 @@ def test_batched_calc_rot_averaging(batch_size):
     np.testing.assert_allclose(batched_stress, target_stress, atol=1e-6)
 
 
-def test_energy_rot_std():
+@pytest.mark.parametrize(
+    "model, version, symbol, a",
+    [
+        ("pet-mad-xs", "1.6.0", "Si", 5.43),
+        # no non-conservative outputs
+        ("pet-mols-s", "1.1.0", "C", 3.57),
+    ],
+)
+def test_energy_rot_std(model, version, symbol, a):
     """The rotational standard deviation of the energy of a cubic crystal must match
     the one over random rotations: the rotations of a too coarse grid are symmetries
     of the crystal, and give a standard deviation of zero."""
-    atoms = bulk("Si", cubic=True, a=5.43, crystalstructure="diamond")
-    calc = UPETCalculator(model="pet-mad-xs", version="1.6.0")
+    atoms = bulk(symbol, cubic=True, a=a, crystalstructure="diamond")
+    calc = UPETCalculator(model=model, version=version)
     energies = []
     for rotation in Rotation.random(100, random_state=0).as_matrix():
         rotated = atoms.copy()
@@ -129,9 +137,7 @@ def test_energy_rot_std():
         rotated.calc = calc
         energies.append(rotated.get_potential_energy())
 
-    atoms.calc = UPETCalculator(
-        model="pet-mad-xs", version="1.6.0", rotational_average=True
-    )
+    atoms.calc = UPETCalculator(model=model, version=version, rotational_average=True)
     atoms.get_potential_energy()
     np.testing.assert_allclose(
         atoms.calc.results["energy_rot_std"], np.std(energies), rtol=0.25
@@ -201,11 +207,6 @@ def test_deprecated_rot_averaging_options():
                 rotational_average_order=3,
                 rotational_average=ROTATIONAL_AVERAGE,
             )
-
-
-def test_rot_averaging_invalid_option():
-    with pytest.raises(TypeError, match="`rotational_average` must be"):
-        get_upet(model="pet-mad", size="s", version="1.6.0", rotational_average=3)
 
 
 @pytest.mark.filterwarnings("ignore:SymmetrizedModel is running in float32")
