@@ -275,6 +275,11 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
             loaded_model._capabilities.dtype = DTYPE_TO_STR[dtype]
             loaded_model = loaded_model.to(dtype=dtype, device=device)
 
+        if variants is not None:
+            # metatrain only gives the standard name to the uncertainty of the default
+            # energy, so use this one for `uncertainty_threshold`
+            variants = {"energy_uncertainty": None, **variants}
+
         self.calculator = MetatomicCalculator(
             loaded_model,
             extensions_directory=None,
@@ -282,7 +287,7 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
             device=device,
             variants=variants,
             non_conservative=non_conservative,
-            uncertainty_threshold=uncertainty_threshold if variants is None else None,
+            uncertainty_threshold=uncertainty_threshold,
         )
         self.implemented_properties = self.calculator.implemented_properties
 
