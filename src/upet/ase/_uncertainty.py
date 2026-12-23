@@ -76,6 +76,7 @@ def stress_ensemble_to_voigt(stress_ensemble: np.ndarray) -> np.ndarray:
     )
 
 
+@ignore_float32_averaging_warning()
 def run_direct_uq(
     calculator: MetatomicCalculator,
     atoms: Atoms,
@@ -90,34 +91,31 @@ def run_direct_uq(
         per_atom = False
     else:
         unit = "eV"
-    with ignore_float32_averaging_warning():
-        outputs = calculator.run_model(
-            atoms,
-            outputs={
-                key: ModelOutput(
-                    unit=unit, sample_kind="atom" if per_atom else "system"
-                )
-            },
-        )
+    outputs = calculator.run_model(
+        atoms,
+        outputs={
+            key: ModelOutput(unit=unit, sample_kind="atom" if per_atom else "system")
+        },
+    )
 
     return outputs[key].block().values.detach().cpu().numpy().squeeze()
 
 
+@ignore_float32_averaging_warning()
 def run_gradient_ensemble_uq(
     calculator: MetatomicCalculator,
     atoms: Atoms,
     key: str,
     gradients: Tuple[str, ...] = ("positions", "strain"),
 ):
-    with ignore_float32_averaging_warning():
-        output = calculator.run_model(
-            atoms,
-            outputs={
-                key: ModelOutput(
-                    unit="eV", sample_kind="system", explicit_gradients=list(gradients)
-                )
-            },
-        )[key].block()
+    output = calculator.run_model(
+        atoms,
+        outputs={
+            key: ModelOutput(
+                unit="eV", sample_kind="system", explicit_gradients=list(gradients)
+            )
+        },
+    )[key].block()
 
     results = {}
     for gradient in gradients:

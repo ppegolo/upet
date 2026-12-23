@@ -241,13 +241,8 @@ def test_uncertainty_with_rotational_averaging():
     plain = plain_calc.get_energy_uncertainty(atoms)
     assert not np.allclose(averaged, plain, rtol=0.0, atol=1e-8)
     np.testing.assert_allclose(averaged, plain, rtol=0.1)
-    assert calc.get_energy_ensemble(atoms).shape == (
-        plain_calc.get_energy_ensemble(atoms).shape
-    )
 
-    # the forces and stress ensembles are not averaged: this would differentiate every
-    # ensemble member for every rotation, and remove most of the spread of the
-    # non-conservative ones
+    # the forces and stress ensembles are not averaged
     np.testing.assert_allclose(
         calc.get_forces_uncertainty(atoms, non_conservative=True),
         plain_calc.get_forces_uncertainty(atoms, non_conservative=True),

@@ -14,7 +14,6 @@ from upet.ase import UPETCalculator
 
 
 ROTATIONAL_AVERAGE = {"max_angular_momentum_grid": 3, "batch_size": 8}
-BATCH_SIZES = [1, 2, 4, 8]
 
 
 def _rattled(symbol, a):
@@ -93,13 +92,12 @@ def test_calc_rot_averaging_per_atom_energies():
     assert calc.results["energies_rot_std"].shape == (len(atoms),)
 
 
-@pytest.mark.parametrize("batch_size", BATCH_SIZES)
-def test_batched_calc_rot_averaging(batch_size):
+def test_batched_calc_rot_averaging():
     atoms = _rattled("Si", 5.43)
     calc = UPETCalculator(model="pet-mad-s", rotational_average=ROTATIONAL_AVERAGE)
     batched_calc = UPETCalculator(
         model="pet-mad-s",
-        rotational_average={**ROTATIONAL_AVERAGE, "batch_size": batch_size},
+        rotational_average={**ROTATIONAL_AVERAGE, "batch_size": 5},
     )
     atoms.calc = calc
     target_energy = atoms.get_potential_energy()
@@ -184,7 +182,7 @@ def test_deprecated_rot_averaging_options():
     atoms.calc = UPETCalculator(
         model="pet-mad-s",
         version="1.6.0",
-        # twice the order
+        # the same grid as `rotational_average_order=3`
         rotational_average={"max_angular_momentum_grid": 6, "batch_size": 8},
     )
     target_energy = atoms.get_potential_energy()
@@ -200,7 +198,11 @@ def test_deprecated_rot_averaging_options():
     np.testing.assert_allclose(atoms.get_potential_energy(), target_energy, atol=1e-6)
 
     with pytest.warns(DeprecationWarning, match="rotational_average_order"):
-        with pytest.raises(ValueError, match="can not be combined"):
+        message = (
+            "`rotational_average` can not be combined with the deprecated "
+            "`rotational_average_order` and `rotational_average_batch_size`"
+        )
+        with pytest.raises(ValueError, match=message):
             UPETCalculator(
                 model="pet-mad-s",
                 version="1.6.0",

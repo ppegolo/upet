@@ -640,20 +640,16 @@ def _deprecated_rotational_average(
         DeprecationWarning,
         stacklevel=3,
     )
-    if rotational_average not in (None, False):
+    if rotational_average is not None:
         raise ValueError(
             "`rotational_average` can not be combined with the deprecated "
             "`rotational_average_order` and `rotational_average_batch_size`"
         )
     if order is None:
-        raise ValueError(
-            "`rotational_average_batch_size` requires `rotational_average_order`"
-        )
+        return None
     # Resolving a response of angular momentum `order` takes a grid integrating its
-    # square exactly. The rotations of a grid of degree `order` can also all be
-    # symmetries of the structure (e.g. order 3 for cubic cells), which hides the
-    # rotational error of the model.
-    options: Dict[str, Any] = {"max_angular_momentum_grid": 2 * order}
+    # square exactly.
+    options = {"max_angular_momentum_grid": 2 * order}
     if batch_size is not None:
         options["batch_size"] = batch_size
     return options
