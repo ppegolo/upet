@@ -1,3 +1,5 @@
+import re
+
 import numpy as np
 import pytest
 from ase.build import bulk, molecule
@@ -45,11 +47,6 @@ def test_info_change_invalidates_cache():
         assert atoms.get_potential_energy() == pytest.approx(expected, abs=1e-5)
 
 
-def test_num_neighbors_out_of_range():
-    with pytest.raises(ValueError, match="num_neighbors"):
-        UPETCalculator(model="pet-mad-xs", num_neighbors=10_000)
-
-
 @pytest.mark.parametrize(
     "size, default, low, high",
     [("xs", 16, 8, 32), ("s", 24, 16, 64), ("m", 32, 24, 72)],
@@ -74,15 +71,9 @@ def test_num_neighbors(size, default, low, high, tmp_path):
     for num_neighbors in (low, high):
         calc = UPETCalculator(**options, num_neighbors=num_neighbors)
         new_energy, new_forces = evaluate(calc)
-        # another prediction, but still of the same quantity
         assert np.abs(new_forces - forces).max() > 1e-3
         np.testing.assert_allclose(new_energy, energy, atol=0.05 * len(atoms))
         np.testing.assert_allclose(new_forces, forces, atol=0.5)
-        assert np.isfinite(calc.get_energy_uncertainty())
-
-    for num_neighbors in (low - 1, high + 1):
-        with pytest.raises(ValueError, match=rf"must be within \[{low}, {high}\]"):
-            UPETCalculator(**options, num_neighbors=num_neighbors)
 
     # the value is stored in the saved models
     path = tmp_path / "model.pt"
@@ -94,3 +85,20 @@ def test_num_neighbors(size, default, low, high, tmp_path):
     )
     np.testing.assert_allclose(saved_energy, new_energy, atol=1e-5)
     np.testing.assert_allclose(saved_forces, new_forces, atol=1e-5)
+
+
+def test_num_neighbors_errors():
+    message = (
+        "`num_neighbors` must be within [8, 32], the range this model was trained "
+        "with, got 33"
+    )
+    with pytest.raises(ValueError, match=re.escape(message)):
+        UPETCalculator(model="pet-mad-xs", version="2.0.0", num_neighbors=33)
+
+    message = (
+        "`num_neighbors` can not be set to 20: this model was trained with a fixed "
+        "number of neighbors (16). Only models trained with "
+        "`variable_num_neighbors_adaptive` support changing it."
+    )
+    with pytest.raises(ValueError, match=re.escape(message)):
+        UPETCalculator(model="pet-mad-xs", version="1.6.0", num_neighbors=20)

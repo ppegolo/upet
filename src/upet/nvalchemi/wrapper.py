@@ -78,10 +78,10 @@ from nvalchemi.models.base import (
 from torch import nn
 
 from .._models import (
-    _find_pet,
     _resolve_and_download_checkpoint,
-    check_num_neighbors,
     load_checkpoint,
+    set_num_neighbors,
+    without_uncertainties,
 )
 from .utils import (
     ENERGY_OUTPUT_SHAPES,
@@ -659,7 +659,6 @@ class UPETWrapper(nn.Module, BaseModelMixin):
         # Make sure metatomic's custom torch ops are registered before
         # torch.load, otherwise the ScriptObject metadata unpickling fails.
         import metatomic.torch  # noqa: F401
-        from metatrain.utils.wrapper import MetatrainModel
 
         if device is None:
             device = torch.device("cpu")
@@ -688,24 +687,18 @@ class UPETWrapper(nn.Module, BaseModelMixin):
                 "ignore", message="the uncertainty of the per-atom target"
             )
             loaded = load_checkpoint(checkpoint_path)
-        if not isinstance(loaded, MetatrainModel):
-            raise ValueError(
-                f"'{checkpoint_path}' is not a metatrain checkpoint (exported "
-                "models cannot be loaded into UPETWrapper)"
-            )
-        pet = _find_pet(loaded)
-
-        hypers = dict(pet.hypers)
+        loaded = without_uncertainties(loaded)
         if num_neighbors is not None:
-            check_num_neighbors(hypers, num_neighbors)
-            hypers["num_neighbors_adaptive"] = num_neighbors
+            set_num_neighbors(loaded, num_neighbors)
+        pet = loaded.core
+
         atomic_types = list(pet.dataset_info.atomic_types)
         composition_energy, scale_energy = extract_energy_baseline(loaded)
 
         backend_sd = filter_state_dict(pet.state_dict())
         wrapper = cls(
             atomic_types=atomic_types,
-            hypers=hypers,
+            hypers=dict(pet.hypers),
             composition_energy=composition_energy,
             scale_energy=scale_energy,
         )

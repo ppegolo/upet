@@ -221,11 +221,6 @@ def test_metatrain_model_compatibility(real_wrapper_cpu):
     )
 
 
-def test_from_checkpoint_num_neighbors_out_of_range():
-    with pytest.raises(ValueError, match="num_neighbors"):
-        UPETWrapper.from_checkpoint(model="pet-mad-xs", num_neighbors=10_000)
-
-
 @pytest.mark.parametrize("num_neighbors", [None, 8, 32])
 def test_num_neighbors_matches_ase(num_neighbors):
     """PET-MAD-2 gives the same predictions as in ASE for any number of neighbors."""

@@ -11,7 +11,6 @@ from huggingface_hub import HfApi, hf_hub_download
 from metatomic.torch import AtomisticModel
 from metatomic.torch.o3 import SymmetrizedModel
 from metatrain.llpr import LLPRUncertaintyModel
-from metatrain.pet import PET
 from metatrain.utils.io import load_model as load_metatrain_model
 from metatrain.utils.wrapper import MetatrainModel
 from packaging.version import Version
@@ -210,102 +209,56 @@ def _resolve_and_download_checkpoint(
     return size, version, path
 
 
-def check_num_neighbors(hypers: Mapping[str, Any], num_neighbors: int) -> None:
-    """Check that a PET model can be evaluated with ``num_neighbors`` neighbors.
-
-    The target number of neighbors of the adaptive cutoff can only be changed
-    within the ``variable_num_neighbors_adaptive`` range the model was trained
-    with. Shared by the ASE (:func:`get_upet`) and nvalchemi
-    (:meth:`upet.nvalchemi.UPETWrapper.from_checkpoint`) connectors.
-
-    :param hypers: The model hyper-parameters (``model_data["model_hypers"]`` of
-        the checkpoint, or ``PET.hypers``).
-    :param num_neighbors: The requested target number of neighbors.
-    :raises ValueError: When the model does not use the adaptive cutoff, was not
-        trained with a variable number of neighbors, or ``num_neighbors`` is
-        outside of the training range.
-    """
-    if isinstance(num_neighbors, bool) or not isinstance(num_neighbors, int):
-        raise TypeError(
-            f"`num_neighbors` must be an integer, got {type(num_neighbors).__name__}"
+def load_checkpoint(path: Union[str, Path]) -> MetatrainModel:
+    """Load a metatrain checkpoint of any version."""
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            action="ignore",
+            message="PET assumes that Cartesian tensors of rank 2 are stress-like",
         )
+        model = load_metatrain_model(path)
+    if not isinstance(model, MetatrainModel):
+        raise ValueError(f"'{path}' is an exported model, not a metatrain checkpoint")
+    return model
 
-    default = hypers["num_neighbors_adaptive"]
+
+def without_uncertainties(model: MetatrainModel) -> MetatrainModel:
+    """The model wrapped by an uncertainty model, or ``model`` if it is not one."""
+    if isinstance(model.core, LLPRUncertaintyModel):
+        return model.core.model
+    return model
+
+
+def set_num_neighbors(model: MetatrainModel, num_neighbors: int) -> None:
+    """Set the target number of neighbors of the adaptive cutoff of a PET model.
+
+    This must be done before exporting the model, and is only possible within the
+    range used for training.
+    """
+    pet = without_uncertainties(model).core
+    default = pet.hypers["num_neighbors_adaptive"]
     if default is None:
         raise ValueError(
             "`num_neighbors` can not be set: this model does not use the adaptive "
             "cutoff, and considers all the neighbors within the cutoff radius."
         )
 
-    variable_range = hypers["variable_num_neighbors_adaptive"]
-    if variable_range is None:
-        if num_neighbors == default:
-            return
+    variable_range = pet.hypers["variable_num_neighbors_adaptive"]
+    if variable_range is None and num_neighbors != default:
         raise ValueError(
             f"`num_neighbors` can not be set to {num_neighbors}: this model was "
             f"trained with a fixed number of neighbors ({default}). Only models "
             "trained with `variable_num_neighbors_adaptive` support changing it."
         )
+    if variable_range is not None:
+        low, high = variable_range
+        if not low <= num_neighbors <= high:
+            raise ValueError(
+                f"`num_neighbors` must be within [{low}, {high}], the range this "
+                f"model was trained with, got {num_neighbors}"
+            )
 
-    low, high = (int(value) for value in variable_range)
-    if not low <= num_neighbors <= high:
-        raise ValueError(
-            f"`num_neighbors` must be within [{low}, {high}], the range this model "
-            f"was trained with, got {num_neighbors}"
-        )
-
-
-def load_checkpoint(path: Union[str, Path]) -> Any:
-    """Load a metatrain checkpoint.
-
-    :param path: Path to the checkpoint.
-    :return: The loaded model.
-    """
-    with warnings.catch_warnings():
-        warnings.filterwarnings(
-            action="ignore",
-            message="PET assumes that Cartesian tensors of rank 2 are stress-like",
-        )
-        return load_metatrain_model(path)
-
-
-def _find_pet(model: MetatrainModel) -> PET:
-    """Find the PET model inside a loaded metatrain model.
-
-    The architecture is the ``core`` of the ``MetatrainModel``, unless the model
-    has uncertainties: then the ``core`` is an LLPR model, wrapping in turn a
-    whole ``MetatrainModel``.
-
-    :param model: A loaded metatrain model.
-    :return: The PET model it wraps.
-    :raises ValueError: When ``model`` does not wrap a PET model.
-    """
-    core = model.core
-    if isinstance(core, LLPRUncertaintyModel):
-        core = core.model.core
-    if not isinstance(core, PET):
-        raise ValueError(f"expected a PET model, got {type(core).__name__}")
-    return core
-
-
-def set_num_neighbors(model: MetatrainModel, num_neighbors: int) -> None:
-    """Check and set the target number of neighbors of a loaded metatrain model.
-
-    Must be called before exporting and scripting the model: the value is baked
-    into the exported model.
-
-    :param model: A loaded metatrain model, wrapping a PET model.
-    :param num_neighbors: The requested target number of neighbors.
-    """
-    pet = _find_pet(model)
-    check_num_neighbors(pet.hypers, num_neighbors)
-    if num_neighbors == pet.hypers["num_neighbors_adaptive"]:
-        return
-
-    # keep the training range, so that the hypers stay consistent
-    pet.set_num_neighbors_adaptive(
-        num_neighbors, pet.hypers["variable_num_neighbors_adaptive"]
-    )
+    pet.set_num_neighbors_adaptive(num_neighbors, variable_range)
 
 
 def symmetrize_model(
@@ -354,13 +307,10 @@ def _get_upet_exported_atomistic_model(
 
     loaded_model = load_checkpoint(path)
 
-    # Checkpoints written before the ``MetatrainModel`` wrapper keep their
-    # metadata on the architecture, but when exporting, metatrain merges the
-    # (empty) metadata of the wrapper over it. This is the case of all the
-    # published checkpoints, which are converted when loading. Move it to the
-    # wrapper, and only fall back to the UPET defaults when there is none at all.
+    # Old checkpoints keep their metadata on the architecture, where the empty one of
+    # the wrapper takes precedence when exporting.
     if not loaded_model.metadata.name:
-        pet_metadata = _find_pet(loaded_model).metadata
+        pet_metadata = without_uncertainties(loaded_model).core.metadata
         loaded_model.metadata = (
             pet_metadata
             if pet_metadata.name
@@ -446,10 +396,8 @@ def save_upet(
     :param checkpoint_path: path to a checkpoint file to load the model from.
     :param output: path for the output model. Defaults to "{model}-{size}-v{version}.pt"
         or "model.pt" for non-standard checkpoint names.
-    :param num_neighbors: target number of neighbors of the adaptive cutoff. Only
-        available for models trained with a variable number of neighbors, and must
-        be within the training range (``variable_num_neighbors_adaptive``). If
-        ``None``, the default of the model is used.
+    :param num_neighbors: target number of neighbors of the adaptive cutoff, with the
+        same meaning as in :py:func:`get_upet`.
     :param rotational_average: save a model averaging its outputs over rotations,
         with the same meaning as in :py:func:`get_upet`. The saved model can be used
         by any engine, without Python.
