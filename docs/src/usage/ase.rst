@@ -248,18 +248,13 @@ The averages are accumulated in the dtype of the model, i.e. float32 for the
 UPET models. Pass ``dtype=torch.float64`` to the calculator for more accurate
 averages, at a higher cost.
 
-The standard deviations of the predictions over the rotations are available in the
-``results`` of the calculator:
+The standard deviation of the energy over the rotations is available in the
+``results`` of the calculator, with ``energies_rot_std`` for the per-atom energies
+when they are computed:
 
 .. code-block:: python
 
    energy_rot_std = atoms.calc.results["energy_rot_std"]
-
-``energies_rot_std`` holds the per-atom values when the per-atom energies are
-computed. With ``non_conservative`` forces or stress, ``forces_rot_std`` (per atom,
-without the net force) and ``stress_rot_std`` are also available, both averaged over
-the components. The conservative forces and stress are derivatives of the averaged
-energy, and have no such value.
 
 The energy uncertainty and ensemble (see :ref:`ase-uncertainty`) are averaged as
 well, but not the forces and stress ones.

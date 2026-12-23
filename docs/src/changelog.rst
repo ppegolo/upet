@@ -24,11 +24,10 @@ Unreleased changes
   option of :py:class:`~upet.ase.UPETCalculator`, :py:func:`~upet.get_upet`
   and :py:func:`~upet.save_upet`, so that averaged models can also be saved
   for other engines. The energy uncertainty and ensemble are now averaged as
-  well, and ``forces_rot_std`` / ``stress_rot_std`` are only reported for
-  non-conservative forces / stress. ``rotational_average_order`` and
-  ``rotational_average_batch_size`` are deprecated, and now use a finer grid
-  for the same order: the previous one underestimated ``energy_rot_std`` for
-  cubic crystals (#178, #180).
+  well, and ``forces_rot_std`` / ``stress_rot_std`` are no longer available.
+  ``rotational_average_order`` and ``rotational_average_batch_size`` are
+  deprecated, and now use a finer grid for the same order: the previous one
+  underestimated ``energy_rot_std`` for cubic crystals (#178, #180).
 - Updated to ``metatrain`` v2026.5. ``pet-mols-s`` now only accepts the 12
   elements it was trained on.
 - The non-conservative uncertainties and ensembles of PET-MAD v1.6.0 now raise a

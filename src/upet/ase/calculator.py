@@ -1,6 +1,6 @@
 import warnings
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Mapping, Optional, Tuple, Union
+from typing import Any, Dict, List, Literal, Mapping, Optional, Union
 
 import ase.calculators.calculator
 import numpy as np
@@ -11,7 +11,7 @@ from metatomic.torch import ModelOutput
 from metatomic_ase import MetatomicCalculator
 
 from .._models import (
-    _get_scripted_upet,
+    get_upet,
     parse_checkpoint_filename,
     upet_resolve_model,
 )
@@ -23,7 +23,6 @@ from ._uncertainty import (
     UQ_GRAD_ERROR_MSG,
     UQ_NC_ERROR_MSG,
     UQ_NC_UNCALIBRATED_ERROR_MSG,
-    _NetForceRemover,
     ignore_float32_averaging_warning,
     run_direct_uq,
     run_gradient_ensemble_uq,
@@ -132,8 +131,8 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
             other argument of
             :py:meth:`~metatomic.torch.o3.SymmetrizedModel.wrap`. The energy
             uncertainty and ensemble are averaged as well, but not the forces and
-            stress ones. The rotational standard deviation of the energy (and of the
-            non-conservative forces and stress) is then stored in ``results``. See
+            stress ones. The rotational standard deviation of the energy is then
+            stored in ``results["energy_rot_std"]``. See
             :ref:`ase-rotational-averaging`.
         :param rotational_average_order: deprecated, use
             ``rotational_average={"max_angular_momentum_grid": 2 * order}`` instead.
@@ -208,17 +207,16 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
                     "default", message="the uncertainty of the per-atom target"
                 )
 
-            loaded_model = _get_scripted_upet(
+            loaded_model = get_upet(
                 model=model_name,
                 size=size,
                 version=version,
                 checkpoint_path=checkpoint_path,
                 num_neighbors=num_neighbors,
                 rotational_average=rotational_average,
-                transform=_NetForceRemover,
             )
 
-            # only the inner model is scripted
+            # get_upet only scripts the inner model
             # also run code in AtomisticModel as TorchScript
             loaded_model = torch.jit.script(loaded_model)
 
@@ -291,23 +289,18 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
         )
         self.implemented_properties = self.calculator.implemented_properties
 
-        # averaged quantity -> its rotational variance output in the model
-        self._rotationally_averaged = rotational_average not in (None, False)
-        self._rotational_variance_keys: Dict[str, str] = {}
-        if self._rotationally_averaged:
-            averaged = {"energy": quantity_keys["energy"]["quantity"]}
-            if non_conservative in (True, "forces"):
-                averaged["forces"] = quantity_keys["non_conservative_force"]["quantity"]
-            if non_conservative in (True, "stress"):
-                averaged["stress"] = quantity_keys["non_conservative_stress"][
-                    "quantity"
-                ]
-            for result, key in averaged.items():
-                # the model can declare the output under its deprecated name
-                for name in (key, key.replace("_force", "_forces")):
-                    if f"o3::variance::{name}" in model_outputs:
-                        self._rotational_variance_keys[result] = f"o3::variance::{name}"
-                        break
+        self._energy_variance_key: Optional[str] = None
+        self._unaveraged_suffix = ""
+        if rotational_average not in (None, False):
+            # The ensembles used for the forces and stress uncertainties are not
+            # averaged. This would differentiate every member of the energy ensemble
+            # for every rotation, and remove most of the spread of the non-conservative
+            # ones, whose members are not equivariant.
+            self._unaveraged_suffix = "/unsymmetrized"
+            variance_key = "o3::variance::" + quantity_keys["energy"]["quantity"]
+            # there is no variance over a single orientation
+            if variance_key in model_outputs:
+                self._energy_variance_key = variance_key
 
     def check_state(self, atoms: Atoms, tol: float = 1e-15) -> List[str]:
         """
@@ -330,9 +323,8 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
 
         If the ``rotational_average`` parameter is set during initialization, the
         predictions are averaged over rotations by the model itself, and the
-        rotational standard deviations are stored in ``results`` as
-        ``energy_rot_std`` (``energies_rot_std`` for per-atom energies), and as
-        ``forces_rot_std`` / ``stress_rot_std`` for non-conservative forces / stress.
+        rotational standard deviation of the energy is stored in ``results`` as
+        ``energy_rot_std``, with ``energies_rot_std`` for the per-atom energies.
         """
 
         super().calculate(
@@ -346,60 +338,27 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
         # (which ASE resets on system changes). This avoids stale results leaking
         # across structures.
         self.calculator.reset()
-        variance_requests = self._rotational_variance_requests(properties)
-        # The rotational variances are evaluated in the same pass as the averaged
-        # predictions, which requires them to be requested per atom exactly when the
-        # energy is (i.e. for the per-atom ``energies``). `MetatomicCalculator` only
-        # takes these extra requests at construction, so update them on every call.
-        self.calculator._additional_output_requests = {
-            name: request for name, (_, request) in variance_requests.items()
-        }
+        variance_key = self._energy_variance_key
+        per_atom = "energies" in properties
+        if variance_key is not None:
+            # The model evaluates the energy and its variance together, and only with
+            # the same `sample_kind`. `MetatomicCalculator` takes additional outputs at
+            # construction, so update them on every call.
+            self.calculator._additional_output_requests = {
+                variance_key: ModelOutput(sample_kind="atom" if per_atom else "system")
+            }
         with ignore_float32_averaging_warning():
             self.calculator.calculate(atoms, properties, system_changes)
-        self.results.update(self.calculator.results)
-
-        for name, (result, _) in variance_requests.items():
-            variance = _component_averaged(self.calculator.additional_outputs[name])
-            # remove the negative round-off of (nearly) invariant predictions
-            std = variance.detach().cpu().double().clamp(min=0.0).sqrt().numpy()
-            self.results[result] = std.item() if std.size == 1 else std.reshape(-1)
-
-    def _rotational_variance_requests(
-        self, properties: List[str]
-    ) -> Dict[str, Tuple[str, ModelOutput]]:
-        """The rotational variance outputs to request with ``properties``, with the
-        key in ``results`` of their standard deviation."""
-        if not self._rotational_variance_keys or not any(
-            p in properties for p in ("energy", "energies", "forces", "stress")
-        ):
-            return {}
-        requests = {}
-        for quantity, name in self._rotational_variance_keys.items():
-            result = f"{quantity}_rot_std"
-            if quantity == "energy":
-                per_atom = "energies" in properties
+            self.results.update(self.calculator.results)
+            if variance_key is not None:
+                variance = self.calculator.additional_outputs[variance_key]
                 if per_atom:
-                    result = "energies_rot_std"
-            else:
-                per_atom = quantity == "forces"
-            sample_kind = "atom" if per_atom else "system"
-            requests[name] = (result, ModelOutput(sample_kind=sample_kind))
-        return requests
-
-    def _unaveraged_ensemble_key(self, key: str) -> str:
-        """The ensemble to use for the forces / stress uncertainties.
-
-        These ensembles are not averaged over rotations. For the conservative ones,
-        every member of the energy ensemble would be differentiated for every rotated
-        copy of the structure, which is several times slower than the rest of the
-        averaged evaluation. The members of the non-conservative ones are not
-        equivariant, so averaging them would remove most of their spread, i.e. of the
-        uncertainty.
-        """
-        unsymmetrized = f"{key}/unsymmetrized"
-        if self._rotationally_averaged and unsymmetrized in self._model_outputs:
-            return unsymmetrized
-        return key
+                    self.results["energies_rot_std"] = _standard_deviation(variance)
+                    # not the sum of the per-atom variances
+                    variance = self.calculator.run_model(
+                        atoms, {variance_key: ModelOutput(sample_kind="system")}
+                    )[variance_key]
+                self.results["energy_rot_std"] = _standard_deviation(variance).item()
 
     @property
     def supports_uncertainty(self) -> bool:
@@ -542,7 +501,7 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
             forces_ensemble = run_direct_uq(
                 calculator=self.calculator,
                 atoms=atoms,
-                key=self._unaveraged_ensemble_key(key),
+                key=key + self._unaveraged_suffix,
                 per_atom=True,
             )
             # Centering the non-conservative forces ensemble so the net force is zero,
@@ -563,7 +522,7 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
             forces_ensemble = run_gradient_ensemble_uq(
                 calculator=self.calculator,
                 atoms=atoms,
-                key=self._unaveraged_ensemble_key(key),
+                key=key + self._unaveraged_suffix,
                 gradients=("positions",),
             )["positions"]
         return forces_ensemble
@@ -637,7 +596,7 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
             stress_ensemble = run_direct_uq(
                 calculator=self.calculator,
                 atoms=self._resolve_atoms(atoms),
-                key=self._unaveraged_ensemble_key(key),
+                key=key + self._unaveraged_suffix,
                 per_atom=False,
             )
         else:
@@ -649,7 +608,7 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
             stress_ensemble = run_gradient_ensemble_uq(
                 calculator=self.calculator,
                 atoms=self._resolve_atoms(atoms),
-                key=self._unaveraged_ensemble_key(key),
+                key=key + self._unaveraged_suffix,
                 gradients=("strain",),
             )["strain"]
 
@@ -658,20 +617,10 @@ class UPETCalculator(ase.calculators.calculator.Calculator):
         return stress_ensemble
 
 
-def _component_averaged(variance: TensorMap) -> torch.Tensor:
-    """The rotational variance of an output, averaged over its Cartesian components.
-
-    The variances are given for each irreducible part of the output, averaged over
-    its ``2 * o3_lambda + 1`` components. There is a single one for energies and
-    forces, and several for the stress.
-    """
-    total = torch.zeros_like(variance.block(0).values)
-    n_components = 0
-    for key, block in variance.items():
-        multiplicity = 2 * int(key["o3_lambda"]) + 1
-        total += multiplicity * block.values
-        n_components += multiplicity
-    return total / n_components
+def _standard_deviation(variance: TensorMap) -> np.ndarray:
+    # remove the negative round-off of (nearly) invariant predictions
+    values = variance.block().values.detach().cpu().double().clamp(min=0.0)
+    return values.sqrt().numpy().reshape(-1)
 
 
 def _deprecated_rotational_average(

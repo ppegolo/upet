@@ -7,13 +7,11 @@ is decided by the caller, which is the only one able to say so.
 
 import contextlib
 import warnings
-from typing import Dict, Iterator, List, Optional, Tuple
+from typing import Iterator, Tuple
 
 import numpy as np
-import torch
 from ase import Atoms
-from metatensor.torch import Labels, TensorBlock, TensorMap
-from metatomic.torch import ModelOutput, System
+from metatomic.torch import ModelOutput
 from metatomic_ase import MetatomicCalculator
 
 
@@ -56,60 +54,6 @@ def ignore_float32_averaging_warning() -> Iterator[None]:
             category=UserWarning,
         )
         yield
-
-
-class _NetForceRemover(torch.nn.Module):
-    """Remove the net force on each system from the non-conservative forces.
-
-    :py:class:`metatomic_ase.MetatomicCalculator` does the same, but only after the
-    model is evaluated. Doing it before averaging over rotations keeps the net force
-    out of the rotational variance of the forces. This needs all the atoms at once,
-    so it can not be part of the models used by other engines.
-
-    :param module: The module of an exported model.
-    """
-
-    def __init__(self, module: torch.nn.Module):
-        super().__init__()
-        self.module = module
-
-    def forward(
-        self,
-        systems: List[System],
-        outputs: Dict[str, ModelOutput],
-        selected_atoms: Optional[Labels] = None,
-    ) -> Dict[str, TensorMap]:
-        if selected_atoms is not None:
-            raise ValueError("can not remove the net force on a selection of atoms")
-
-        results: Dict[str, TensorMap] = self.module(systems, outputs, selected_atoms)
-        for name in list(results.keys()):
-            # also matches the variants, but not the uncertainties and ensembles
-            quantity = name.split("/")[0]
-            if quantity not in ("non_conservative_force", "non_conservative_forces"):
-                continue
-            if name.endswith("_uncertainty") or name.endswith("_ensemble"):
-                continue
-            block = results[name].block()
-            values = block.values
-            index = block.samples.column("system").to(torch.long)
-            shape = [len(systems)] + list(values.shape[1:])
-            net = torch.zeros(shape, dtype=values.dtype, device=values.device)
-            net.index_add_(0, index, values)
-            count = torch.bincount(index, minlength=len(systems)).clamp(min=1)
-            values = values - (net / count.reshape(-1, 1, 1))[index]
-            results[name] = TensorMap(
-                keys=results[name].keys,
-                blocks=[
-                    TensorBlock(
-                        values=values,
-                        samples=block.samples,
-                        components=block.components,
-                        properties=block.properties,
-                    )
-                ],
-            )
-        return results
 
 
 def stress_ensemble_to_voigt(stress_ensemble: np.ndarray) -> np.ndarray:

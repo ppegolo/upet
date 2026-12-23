@@ -4,11 +4,12 @@ import re
 import warnings
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Callable, List, Mapping, Optional, Tuple, Union
+from typing import Any, List, Mapping, Optional, Tuple, Union
 
 import torch
 from huggingface_hub import HfApi, hf_hub_download
 from metatomic.torch import AtomisticModel
+from metatomic.torch.o3 import SymmetrizedModel
 from metatrain.llpr import LLPRUncertaintyModel
 from metatrain.pet import PET
 from metatrain.utils.io import load_model as load_metatrain_model
@@ -310,7 +311,6 @@ def set_num_neighbors(model: MetatrainModel, num_neighbors: int) -> None:
 def symmetrize_model(
     model: AtomisticModel,
     rotational_average: Optional[Union[bool, Mapping[str, Any]]],
-    transform: Optional[Callable[[torch.nn.Module], torch.nn.Module]] = None,
 ) -> AtomisticModel:
     """Wrap an exported model so that its outputs are averaged over rotations.
 
@@ -324,29 +324,20 @@ def symmetrize_model(
         or a dictionary of keyword arguments for ``SymmetrizedModel.wrap`` (such as
         ``max_angular_momentum_grid``, ``batch_size``, ``include_inversion`` or
         ``random_transformation``).
-    :param transform: Applied to the module of ``model`` before averaging, to change
-        the outputs that are averaged and whose rotational variance is computed.
     :return: The wrapped model.
     """
     if rotational_average is None or rotational_average is False:
         return model
     if rotational_average is True:
-        options: dict = {}
-    elif isinstance(rotational_average, Mapping):
-        options = dict(rotational_average)
-    else:
+        rotational_average = {}
+    elif not isinstance(rotational_average, Mapping):
         raise TypeError(
             "`rotational_average` must be a boolean or a dictionary of options for "
             "`metatomic.torch.o3.SymmetrizedModel.wrap`, got "
             f"{type(rotational_average).__name__}"
         )
 
-    from metatomic.torch.o3 import SymmetrizedModel
-
-    if transform is not None:
-        model.module = transform(model.module)
-
-    return SymmetrizedModel.wrap(model, **options)
+    return SymmetrizedModel.wrap(model, **rotational_average)
 
 
 def _get_upet_exported_atomistic_model(
@@ -356,7 +347,6 @@ def _get_upet_exported_atomistic_model(
     checkpoint_path: Optional[Union[str, Path]] = None,
     num_neighbors: Optional[int] = None,
     rotational_average: Optional[Union[bool, Mapping[str, Any]]] = None,
-    transform: Optional[Callable[[torch.nn.Module], torch.nn.Module]] = None,
 ) -> AtomisticModel:
     """
     Internal helper to load a UPET AtomisticModel without caching or TorchScript.
@@ -398,24 +388,7 @@ def _get_upet_exported_atomistic_model(
     if num_neighbors is not None:
         set_num_neighbors(loaded_model, num_neighbors)
 
-    return symmetrize_model(loaded_model.export(), rotational_average, transform)
-
-
-def _get_scripted_upet(**options: Any) -> AtomisticModel:
-    """Load a model with :func:`_get_upet_exported_atomistic_model`, and TorchScript
-    its inner model."""
-    exported_model = _get_upet_exported_atomistic_model(**options)
-
-    for parameter in exported_model.parameters():
-        parameter.requires_grad = False
-    exported_model = exported_model.eval()
-    exported_model = torch.jit.script(exported_model)
-
-    return AtomisticModel(
-        module=exported_model,
-        metadata=exported_model.metadata(),
-        capabilities=exported_model.capabilities(),
-    )
+    return symmetrize_model(loaded_model.export(), rotational_average)
 
 
 def get_upet(
@@ -449,13 +422,25 @@ def get_upet(
         (e.g. ``{"max_angular_momentum_grid": 6, "batch_size": 8}``). If ``None``,
         the model is not averaged. See :ref:`ase-rotational-averaging`.
     """
-    return _get_scripted_upet(
+    exported_model = _get_upet_exported_atomistic_model(
         model=model,
         size=size,
         version=version,
         checkpoint_path=checkpoint_path,
         num_neighbors=num_neighbors,
         rotational_average=rotational_average,
+    )
+
+    # TorchScript the inner model
+    for parameter in exported_model.parameters():
+        parameter.requires_grad = False
+    exported_model = exported_model.eval()
+    exported_model = torch.jit.script(exported_model)
+
+    return AtomisticModel(
+        module=exported_model,
+        metadata=exported_model.metadata(),
+        capabilities=exported_model.capabilities(),
     )
 
 

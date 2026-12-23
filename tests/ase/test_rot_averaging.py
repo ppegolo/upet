@@ -38,12 +38,6 @@ def test_calc_rot_averaging(model_name):
     averaged_energy = atoms.get_potential_energy()
     averaged_forces = atoms.get_forces()
     averaged_stress = atoms.get_stress()
-
-    # the rotational spread is only available for the energy: the conservative
-    # forces and stress are its derivatives
-    assert atoms.calc.results["energy_rot_std"] >= 0.0
-    assert "forces_rot_std" not in atoms.calc.results
-    assert "stress_rot_std" not in atoms.calc.results
     np.testing.assert_allclose(averaged_energy, target_energy, atol=1e-2, rtol=1e-2)
     np.testing.assert_allclose(averaged_forces, target_forces, atol=1e-1, rtol=1e-1)
     np.testing.assert_allclose(averaged_stress, target_stress, atol=1e-2, rtol=1e-2)
@@ -75,14 +69,7 @@ def test_calc_rot_averaging_non_conservative(model_name):
         averaged_energy = atoms.get_potential_energy()
         averaged_forces = atoms.get_forces()
         averaged_stress = atoms.get_stress()
-
-        results = atoms.calc.results
-        assert results["energy_rot_std"] >= 0.0
-        # one value per atom, averaged over the Cartesian components
-        assert results["forces_rot_std"].shape == (len(atoms),)
-        assert np.all(results["forces_rot_std"] >= 0.0)
-        # the stress is conservative here
-        assert "stress_rot_std" not in results
+        assert "energy_rot_std" in atoms.calc.results
         np.testing.assert_allclose(averaged_energy, target_energy, atol=5e-2)
         np.testing.assert_allclose(averaged_forces, target_forces, atol=1e-1)
         np.testing.assert_allclose(averaged_stress, target_stress, atol=5e-2)
@@ -90,15 +77,20 @@ def test_calc_rot_averaging_non_conservative(model_name):
 
 def test_calc_rot_averaging_per_atom_energies():
     atoms = _rattled("Si", 5.43)
-    atoms.calc = UPETCalculator(
-        model="pet-mad-s", version="1.6.0", rotational_average=ROTATIONAL_AVERAGE
+    calc = UPETCalculator(
+        model="pet-mad-xs", version="1.6.0", rotational_average=ROTATIONAL_AVERAGE
     )
+    atoms.calc = calc
     energy = atoms.get_potential_energy()
-    energies = atoms.get_potential_energies()
+    energy_rot_std = calc.results["energy_rot_std"]
 
+    calc.reset()
+    energies = atoms.get_potential_energies()
     np.testing.assert_allclose(energies.sum(), energy, atol=1e-5)
-    assert atoms.calc.results["energies_rot_std"].shape == (len(atoms),)
-    assert np.all(atoms.calc.results["energies_rot_std"] >= 0.0)
+    np.testing.assert_allclose(
+        calc.results["energy_rot_std"], energy_rot_std, rtol=1e-2
+    )
+    assert calc.results["energies_rot_std"].shape == (len(atoms),)
 
 
 @pytest.mark.parametrize("batch_size", BATCH_SIZES)
@@ -146,39 +138,6 @@ def test_energy_rot_std():
     )
 
 
-@pytest.mark.parametrize("variants", [None, {"energy": "nsp"}])
-def test_non_conservative_rot_std(variants):
-    """The rotational standard deviations of the non-conservative forces and stress
-    must match the ones over random rotations. The stress one is not given directly by
-    the model, but separately for each irreducible part of the stress."""
-    atoms = _rattled("Si", 5.43)
-    options = {
-        "model": "pet-mad-xs",
-        "version": "2.0.0",
-        "variants": variants,
-        "non_conservative": True,
-    }
-    calc = UPETCalculator(**options)
-    forces, stresses = [], []
-    for rotation in Rotation.random(100, random_state=0).as_matrix():
-        rotated = atoms.copy()
-        rotated.set_cell(atoms.cell.array @ rotation.T, scale_atoms=True)
-        rotated.calc = calc
-        forces.append(rotated.get_forces() @ rotation)
-        stresses.append(rotation.T @ rotated.get_stress(voigt=False) @ rotation)
-
-    atoms.calc = UPETCalculator(**options, rotational_average=True)
-    atoms.get_potential_energy()
-    results = atoms.calc.results
-    forces_std = np.sqrt(np.var(forces, axis=0).mean(axis=-1))
-    stress_std = np.sqrt(np.var(stresses, axis=0).mean())
-    assert results["forces_rot_std"].shape == (len(atoms),)
-    np.testing.assert_allclose(
-        results["forces_rot_std"].mean(), forces_std.mean(), rtol=0.25
-    )
-    np.testing.assert_allclose(results["stress_rot_std"], stress_std, rtol=0.25)
-
-
 @pytest.mark.parametrize("non_conservative", [False, True])
 def test_rot_averaging_variant(non_conservative):
     """The ``nsp`` target of PET-MAD-2 only has another energy reference: everything
@@ -204,13 +163,11 @@ def test_rot_averaging_variant(non_conservative):
                 "energy_ensemble": calc.get_energy_ensemble() - energy,
                 "forces_uncertainty": calc.get_forces_uncertainty(),
                 "stress_uncertainty": calc.get_stress_uncertainty(),
-                **{k: v for k, v in calc.results.items() if k.endswith("_rot_std")},
+                "energy_rot_std": calc.results["energy_rot_std"],
             }
         )
 
     default, nsp = outputs
-    assert default.keys() == nsp.keys()
-    assert ("stress_rot_std" in nsp) == non_conservative
     assert abs(default.pop("energy") - nsp.pop("energy")) > 1.0
     for name in default:
         np.testing.assert_allclose(nsp[name], default[name], atol=1e-4, err_msg=name)
